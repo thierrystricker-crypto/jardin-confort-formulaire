@@ -265,11 +265,13 @@ export function appliquerRegles(e: EntreeRegles): Anomalie[] {
   }
 
   // 9. Bloc CSS collé dans la description
-  if (champ === "body_html" && /<style/i.test(brut)) {
+  // Seulement si le français n'en a pas : un <style> présent aussi dans le FR
+  // est voulu (ex. galerie d'images des fiches Lafuma, 28.11.2026).
+  if (champ === "body_html" && /<style/i.test(brut) && !/<style/i.test(e.fr || "")) {
     out.push({
       langue, champ, regle: "bloc_css", source: "regle",
       extrait: brut.slice(brut.search(/<style/i), brut.search(/<style/i) + 100) + "…",
-      correction_proposee: "Bloc <style> dans la description : à retirer du FR (T Lab retraduit ensuite)",
+      correction_proposee: "Bloc <style> ajouté par la traduction (absent du français) : à retirer",
       auto_corrigeable: false,
     });
   }

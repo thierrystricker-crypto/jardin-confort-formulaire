@@ -71,7 +71,15 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Pas de correction proposée" }, { status: 422 });
       }
       // Déjà corrigé (par le rattrapage, à la main…) : on le constate, sans écrire.
-      if (!actuelle.includes(c.extrait) && c.correction_proposee && actuelle.includes(c.correction_proposee)) {
+      // Deux cas : la correction de Claude est déjà là telle quelle, ou les
+      // règles sûres (available to order, ß, Keramik, pouf) ont réglé le passage.
+      const parRegles = appliquerCorrectionsSures(c.extrait, c.langue, {
+        marque: c.marque, fr: fr.value, collection: c.ressource_type === "collection",
+      }).valeur;
+      const dejaCorrige =
+        (c.correction_proposee && actuelle.includes(c.correction_proposee)) ||
+        (parRegles !== c.extrait && actuelle.includes(parRegles));
+      if (!actuelle.includes(c.extrait) && dejaCorrige) {
         await supabaseAdmin
           .from("seo_traductions_controles")
           .update({ statut: "corrige", traite_at: new Date().toISOString() })
@@ -80,7 +88,8 @@ export async function POST(request: NextRequest) {
       }
       if (!actuelle.includes(c.extrait)) {
         return NextResponse.json({
-          error: "Le passage n'est plus (ou pas) dans la traduction tel quel (balises HTML, texte déjà modifié…) : à corriger à la main dans T Lab ou l'admin Shopify.",
+          error: "Ce passage n'est plus dans la traduction tel quel (déjà modifié, ou balises HTML au milieu). Vérifie la page en ligne : si c'est déjà bon, « Marquer corrigé » ; sinon, « Proposer une correction ».",
+          code: "extrait_absent",
         }, { status: 422 });
       }
       nouvelle = actuelle.replace(c.extrait, c.correction_proposee);
