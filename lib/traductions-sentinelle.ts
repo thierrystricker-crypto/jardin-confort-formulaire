@@ -41,6 +41,12 @@ const MAX_CLAUDE_DEFAUT = Number(process.env.TRADUCTIONS_MAX_CLAUDE ?? "30");
 const AUTO_CORRECTION = process.env.TRADUCTIONS_AUTO_CORRECTION === "1";
 const CONCURRENCE_CLAUDE = 4;
 const MAX_RESSOURCES = 3000; // garde-fou : au-delà, on s'arrête (journalisé)
+// Vercel coupe la fonction à 300 s (maxDuration). Au-delà de ce budget, on ne
+// lance plus de relecture Claude, pour avoir le temps d'enregistrer le bilan.
+// (28.11.2026 : le passage de 03h30 a été coupé à 300 s sans rien enregistrer.)
+const BUDGET_CLAUDE_MS = 190_000;
+// Marques suivies : toujours relues, mais pas plus que ça par passage
+const MAX_CLAUDE_PRIORITAIRES = 80;
 const LANGUES: Langue[] = ["de", "en"];
 
 /**
@@ -172,6 +178,8 @@ export async function appelerClaude(consigne: string, maxTokens = 2000): Promise
       max_tokens: maxTokens,
       messages: [{ role: "user", content: consigne }],
     }),
+    // Un appel bloqué ne doit pas faire dépasser les 300 s de Vercel
+    signal: AbortSignal.timeout(45_000),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
@@ -266,19 +274,33 @@ const cleDedup = (l: { ressource_id: string; langue: string; champ: string; regl
  * les corrections écrites par la sentinelle elle-même ne sont pas relues.
  */
 async function depuisDernierPassage(): Promise<string> {
+  // Filtre fait par la base : les lots de rattrapage (des dizaines par
+  // campagne) ne doivent pas masquer le dernier vrai contrôle.
   const { data } = await supabaseAdmin
     .from("seo_traductions_runs")
-    .select("finished_at, notes")
+    .select("finished_at")
     .not("finished_at", "is", null)
     .is("erreur", null)
+    .not("notes", "like", `${PREFIXE_RATTRAPAGE}%`)
     .order("finished_at", { ascending: false })
-    .limit(20);
-  const lignes = (data as Array<{ finished_at: string; notes: string | null }> | null) ?? [];
-  const dernier = lignes.find((l) => !(l.notes ?? "").startsWith(PREFIXE_RATTRAPAGE))?.finished_at;
+    .limit(1);
+  const dernier = (data as Array<{ finished_at: string }> | null)?.[0]?.finished_at;
   return dernier ?? new Date(Date.now() - 26 * 3600 * 1000).toISOString();
 }
 
+/** Contrôles restés « en cours » (fonction coupée par Vercel) → marqués interrompus. */
+async function cloreControlesInterrompus(): Promise<void> {
+  const limite = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  await supabaseAdmin
+    .from("seo_traductions_runs")
+    .update({ finished_at: new Date().toISOString(), erreur: "Interrompu : délai Vercel de 5 minutes dépassé" })
+    .is("finished_at", null)
+    .lt("started_at", limite);
+}
+
 export async function lancerSentinelle(opts: { depuis?: string; maxClaude?: number } = {}): Promise<ResultatSentinelle> {
+  const debutPassage = Date.now();
+  await cloreControlesInterrompus();
   const depuis = opts.depuis ?? (await depuisDernierPassage());
   const maxClaude = opts.maxClaude ?? MAX_CLAUDE_DEFAUT;
   const erreurs: string[] = [];
@@ -330,9 +352,10 @@ export async function lancerSentinelle(opts: { depuis?: string; maxClaude?: numb
         const t = (r: Ressource) => (traductions.get(r.id)!.some((c) => c.champ === "title") ? 0 : 1);
         return t(a) - t(b);
       });
-    const relues = [...prioritaires, ...autres.slice(0, Math.max(0, maxClaude))];
-    res.non_relues_claude = aControler.length - relues.length;
+    const relues = [...prioritaires.slice(0, MAX_CLAUDE_PRIORITAIRES), ...autres.slice(0, Math.max(0, maxClaude))];
+    let horsBudget = 0;
     await enParallele(relues, CONCURRENCE_CLAUDE, async (r) => {
+      if (Date.now() - debutPassage > BUDGET_CLAUDE_MS) { horsBudget++; return; }
       const champs = traductions.get(r.id)!;
       try {
         const trouvees = await relireAvecClaude(r, champs);
@@ -343,6 +366,8 @@ export async function lancerSentinelle(opts: { depuis?: string; maxClaude?: numb
         if (erreurs.length < 10) erreurs.push(`Claude ${r.handle} : ${messageErreur(e).slice(0, 200)}`);
       }
     });
+    res.non_relues_claude = aControler.length - res.relues_claude;
+    if (horsBudget) erreurs.push(`${horsBudget} fiche(s) non relue(s) par Claude faute de temps`);
     res.anomalies_trouvees = lignes.length;
 
     // 5. Correction automatique des règles sûres (si activée)
