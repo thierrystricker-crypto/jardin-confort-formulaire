@@ -141,6 +141,8 @@ export default function TraductionsPage() {
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [propositions, setPropositions] = useState<Record<string, Proposition>>({});
+  // Erreur affichée sur la carte concernée (et non en haut de page, hors écran)
+  const [erreursLignes, setErreursLignes] = useState<Record<string, { message: string; extraitAbsent: boolean }>>({});
   const [heures, setHeures] = useState(26);
   const [lancement, setLancement] = useState("");
   const [typeRattrapage, setTypeRattrapage] = useState<"produit" | "collection">("produit");
@@ -189,6 +191,7 @@ export default function TraductionsPage() {
 
   async function appliquer(id: string, remplacement?: { extrait: string; correction: string }) {
     setBusy(true); setError("");
+    setErreursLignes((x) => { const n = { ...x }; delete n[id]; return n; });
     try {
       const res = await fetch("/api/traductions/appliquer", {
         method: "POST",
@@ -196,10 +199,18 @@ export default function TraductionsPage() {
         body: JSON.stringify({ id, ...(remplacement ?? {}) }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || `Erreur ${res.status}`);
+      if (!res.ok) {
+        setErreursLignes((x) => ({
+          ...x,
+          [id]: { message: json.error || `Erreur ${res.status}`, extraitAbsent: json.code === "extrait_absent" },
+        }));
+        return;
+      }
       setPropositions((p) => { const n = { ...p }; delete n[id]; return n; });
       await charger();
-    } catch (e) { setError(msg(e)); } finally { setBusy(false); }
+    } catch (e) {
+      setErreursLignes((x) => ({ ...x, [id]: { message: msg(e), extraitAbsent: false } }));
+    } finally { setBusy(false); }
   }
 
   async function proposer(id: string) {
@@ -432,6 +443,16 @@ export default function TraductionsPage() {
                   </div>
                   {c.extrait && <div className="mt-2 rounded-lg bg-black/20 px-3 py-2 text-sm text-zinc-200">{c.extrait}</div>}
                   {c.correction_proposee && <div className="mt-1 text-sm text-emerald-200">→ {c.correction_proposee}</div>}
+
+                  {/* Erreur sur cette carte */}
+                  {erreursLignes[c.id] && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                      <span>{erreursLignes[c.id].message}</span>
+                      {erreursLignes[c.id].extraitAbsent && (
+                        <button type="button" disabled={busy} onClick={() => changerStatut([c.id], "corrige")} className={classeBouton}>Marquer corrigé</button>
+                      )}
+                    </div>
+                  )}
 
                   {/* Aperçu d'une correction proposée à la demande */}
                   {prop && (
