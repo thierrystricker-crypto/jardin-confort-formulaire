@@ -569,6 +569,16 @@ export default function ClientsPage() {
 
   useEffect(() => { fetchClients("") }, [fetchClients])
 
+  // ?nouveau=1[&nom=…] : ouvre directement le formulaire « Nouveau client »
+  // (lien depuis la caisse). Lu via window.location : pas de useSearchParams ici.
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search)
+    if (p.get("nouveau") !== "1") return
+    const nom = (p.get("nom") || "").trim()
+    if (nom) setNewClient(c => ({ ...c, nom }))
+    setShowNew(true)
+  }, [])
+
   useEffect(() => {
     if (searchRef.current) clearTimeout(searchRef.current)
     searchRef.current = setTimeout(() => {
@@ -613,6 +623,11 @@ export default function ClientsPage() {
       setShowNew(false)
       setNewClient({ nom:"", prenom:"", societe:"", complement_nom:"", email:"", tel1:"", tel2:"", rue:"", rue2:"", numero_rue:"", npa:"", ville:"", notes:"" })
       fetchClients(search)
+      // Ouverte dans la caisse (iframe « ➕ Nouveau client ») : on rend la fiche
+      // créée à la fenêtre parente, qui la choisit pour le ticket. Même origine seulement.
+      if (window.parent !== window && json.client?.id) {
+        window.parent.postMessage({ type: "jc-client-cree", client: json.client }, window.location.origin)
+      }
     } catch (e) { setSaveError((e as Error).message) }
     finally { setSaving(false) }
   }
