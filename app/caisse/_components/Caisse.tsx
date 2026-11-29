@@ -96,6 +96,8 @@ export default function Caisse() {
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
+  const [attenteEnvoi, setAttenteEnvoi] = useState(false);
+  const [attenteErreur, setAttenteErreur] = useState("");
   const [avis, setAvis] = useState<Record<string, string>>({});
   const [info, setInfo] = useState("");
   const derniereActivite = useRef(Date.now());
@@ -377,19 +379,35 @@ export default function Caisse() {
   }, [session]);
 
   async function mettreEnAttente(libelle: string) {
-    const res = await fetch("/api/caisse/attente", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        libelle,
-        client_id: panier.client?.id ?? null,
-        panier: { lignes: panier.lignes, rabais: panier.rabais, client: panier.client, annulation_de: panier.annulation_de, note: panier.note },
-        nb_articles: totaux.nb_articles,
-        total_cts: totaux.total_cts,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) return setInfo(json.error || "Erreur");
+    if (attenteEnvoi) return;
+    setAttenteEnvoi(true);
+    setAttenteErreur("");
+    let json: { error?: string } = {};
+    try {
+      const res = await fetch("/api/caisse/attente", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          libelle,
+          client_id: panier.client?.id ?? null,
+          panier: { lignes: panier.lignes, rabais: panier.rabais, client: panier.client, annulation_de: panier.annulation_de, note: panier.note },
+          nb_articles: totaux.nb_articles,
+          total_cts: totaux.total_cts,
+        }),
+      });
+      json = await res.json().catch(() => ({ error: `Réponse inattendue du serveur (HTTP ${res.status})` }));
+      if (res.status === 401) {
+        setLibelleAttente(null);
+        void verrouiller();
+        return;
+      }
+      // L'erreur s'affiche DANS la fenêtre : derrière elle, le bandeau d'info est invisible.
+      if (!res.ok) return setAttenteErreur(json.error || `Erreur (HTTP ${res.status})`);
+    } catch (e) {
+      return setAttenteErreur(`Connexion impossible : ${(e as Error).message}`);
+    } finally {
+      setAttenteEnvoi(false);
+    }
     setPanier({ ...PANIER_VIDE, vendeur_id: session?.vendeur_id ?? null });
     setAvis({});
     setLibelleAttente(null);
@@ -490,7 +508,7 @@ export default function Caisse() {
           avis={avis}
           onChange={setPanier}
           onPayer={ouvrirEncaissement}
-          onAttente={() => setLibelleAttente("")}
+          onAttente={() => { setAttenteErreur(""); setLibelleAttente(""); }}
           onVider={vider}
           onListe={() => setCreerListe(true)}
           onDetail={(productId, varianteId) => setDetail({ productId, varianteId })}
@@ -653,9 +671,19 @@ export default function Caisse() {
               onChange={(e) => setLibelleAttente(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void mettreEnAttente(libelleAttente)}
               placeholder="Repère (ex. dame au chapeau bleu)"
+              name="f-caisse-attente-libelle"
+              autoComplete="new-password"
+              data-form-type="other"
               className="h-11 rounded-lg bg-[#1f2125] border border-[#3a3d42] px-3 outline-none"
             />
-            <button onClick={() => void mettreEnAttente(libelleAttente)} className="h-12 rounded-xl bg-[#2B8AD1] font-semibold">⏸ Mettre en attente</button>
+            {attenteErreur && <div className="text-sm text-[#ff8a8a]">⚠ {attenteErreur}</div>}
+            <button
+              onClick={() => void mettreEnAttente(libelleAttente)}
+              disabled={attenteEnvoi}
+              className="h-12 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-50"
+            >
+              {attenteEnvoi ? "Enregistrement…" : "⏸ Mettre en attente"}
+            </button>
           </div>
         </div>
       )}
