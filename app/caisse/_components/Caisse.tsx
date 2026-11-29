@@ -458,8 +458,6 @@ export default function Caisse() {
   }
 
   // ── Rendu ──
-  if (chargement) return <div className="min-h-screen bg-[#1f2125] text-white p-8">Chargement de la caisse…</div>;
-  if (!etat) return <div className="min-h-screen bg-[#1f2125] text-white p-8">{info || "Caisse indisponible."}</div>;
   // ── Afficheur client (second écran) ──
   // Caisse verrouillée → accueil ; vente terminée → « Merci » ; sinon le panier.
   useEffect(() => {
@@ -481,6 +479,8 @@ export default function Caisse() {
     canalAfficheur.current?.postMessage({ type: "etat", etat } satisfies MessageAfficheur);
   }, [session, fin, panier.lignes, totaux, encaisser, suiviPaiement]);
 
+  if (chargement) return <div className="min-h-screen bg-[#1f2125] text-white p-8">Chargement de la caisse…</div>;
+  if (!etat) return <div className="min-h-screen bg-[#1f2125] text-white p-8">{info || "Caisse indisponible."}</div>;
   if (!session)
     return <Deverrouillage vendeurs={etat.vendeurs} initialisation={etat.initialisation} onDeverrouille={(s) => void onDeverrouille(s)} />;
 
