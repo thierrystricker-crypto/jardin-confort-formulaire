@@ -29,6 +29,7 @@ export type Panier = {
   rabais: RabaisPanier;
   client: ClientPanier;
   annulation_de: { id: string; numero: string } | null; // panier rappelé d'un ticket
+  note: string;               // note du ticket, imprimée en bas du ticket
   maj_at: number;
 };
 
@@ -38,6 +39,7 @@ export const PANIER_VIDE: Panier = {
   rabais: { mode: "aucun" },
   client: null,
   annulation_de: null,
+  note: "",
   maj_at: 0,
 };
 
@@ -72,7 +74,19 @@ export function nouvelleCle(): string {
   return `l-${Date.now().toString(36)}-${compteurCle}`;
 }
 
+/** Pas de vente d'un article (tag orderunitN) : 1 si aucune contrainte. */
+export function pasVente(n: number | null | undefined): number {
+  return n && n >= 2 ? n : 1;
+}
+
+/** Arrondit une quantité vendue au multiple SUPÉRIEUR (jamais bloquant, doc 03 §4 bis). */
+export function arrondirMultiple(qty: number, n: number | null | undefined): number {
+  const pas = pasVente(n);
+  return Math.max(pas, Math.ceil(qty / pas) * pas);
+}
+
 export function itemVersLigne(item: ItemRecherche): LigneCaisse {
+  const pas = pasVente(item.orderUnit);
   return {
     cle: nouvelleCle(),
     type: "shopify",
@@ -83,7 +97,8 @@ export function itemVersLigne(item: ItemRecherche): LigneCaisse {
     titre: titreProduit(item),
     variante_titre: titreVariante(item) || null,
     image: item.variantImage || item.productImage || null,
-    qty: 1,
+    qty: pas,
+    order_unit: pas > 1 ? pas : null,
     prix_unitaire_cts: chfVersCts(item.price) ?? 0,
     compare_at_cts: item.compareAtPrice ? chfVersCts(item.compareAtPrice) : null,
     rabais_ligne_cts: 0,
@@ -119,18 +134,46 @@ export function recalculerLigne(l: LigneCaisse): LigneCaisse {
   return { ...l, rabais_ligne_cts: rabaisDepuisChf(l.qty, l.prix_unitaire_cts, Math.abs(l.rabais_ligne_cts)) };
 }
 
-/** Ajoute un article : une ligne vendue identique voit sa quantité augmenter. */
-export function ajouterArticle(lignes: LigneCaisse[], item: ItemRecherche): { lignes: LigneCaisse[]; cle: string } {
-  const existante = lignes.find(
-    (l) => l.type === "shopify" && l.shopify_variant_id === item.id && l.qty > 0 && !l.origine_vente_id
-  );
+function ligneExistante(lignes: LigneCaisse[], item: ItemRecherche): LigneCaisse | undefined {
+  return lignes.find((l) => l.type === "shopify" && l.shopify_variant_id === item.id && l.qty > 0 && !l.origine_vente_id);
+}
+
+/** Quantité totale de cet article dans le panier APRÈS l'ajout (pour l'avertissement de stock). */
+export function quantiteApresAjout(lignes: LigneCaisse[], item: ItemRecherche): number {
+  const deja = lignes
+    .filter((l) => l.type === "shopify" && l.shopify_variant_id === item.id && l.qty > 0)
+    .reduce((s, l) => s + l.qty, 0);
+  return deja + pasVente(item.orderUnit);
+}
+
+/**
+ * Ajoute un article : une ligne vendue identique voit sa quantité augmenter
+ * (du pas de vente : 1, ou N pour un article vendu par N).
+ * horsStockConfirme : le vendeur a accepté l'avertissement « pas assez en stock ».
+ */
+export function ajouterArticle(
+  lignes: LigneCaisse[],
+  item: ItemRecherche,
+  horsStockConfirme = false
+): { lignes: LigneCaisse[]; cle: string } {
+  const pas = pasVente(item.orderUnit);
+  const existante = ligneExistante(lignes, item);
   if (existante) {
     return {
-      lignes: lignes.map((l) => (l.cle === existante.cle ? recalculerLigne({ ...l, qty: l.qty + 1 }) : l)),
+      lignes: lignes.map((l) =>
+        l.cle === existante.cle
+          ? recalculerLigne({
+              ...l,
+              qty: l.qty + pas,
+              stock_au_moment: item.stock,
+              hors_stock_confirme: l.hors_stock_confirme || horsStockConfirme,
+            })
+          : l
+      ),
       cle: existante.cle,
     };
   }
-  const nouvelle = itemVersLigne(item);
+  const nouvelle = { ...itemVersLigne(item), hors_stock_confirme: horsStockConfirme };
   return { lignes: [...lignes, nouvelle], cle: nouvelle.cle };
 }
 

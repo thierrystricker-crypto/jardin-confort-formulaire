@@ -4,7 +4,7 @@
 // Un clic sur une ligne ouvre son éditeur : quantité, rabais de ligne (% ou CHF),
 // « ↩ Retour » (la ligne passe en négatif, en rouge), confirmations, retrait.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   alertesLigne,
   basculerRetour,
@@ -18,7 +18,8 @@ import {
   type RabaisPanier,
   type TotauxCaisse,
 } from "@/lib/caisse";
-import { nouvelleCle, recalculerLigne, type ClientPanier, type Panier } from "./panier";
+import { arrondirMultiple, nouvelleCle, pasVente, recalculerLigne, type ClientPanier, type Panier } from "./panier";
+import ClientRecherche from "./ClientRecherche";
 
 type Props = {
   panier: Panier;
@@ -35,6 +36,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
   const [edition, setEdition] = useState<string | null>(null);
   const [rabaisOuvert, setRabaisOuvert] = useState(false);
   const [volee, setVolee] = useState(false);
+  const [noteOuverte, setNoteOuverte] = useState(false);
   const blocages = blocagesEncaissement(panier.lignes);
   const ligneEditee = panier.lignes.find((l) => l.cle === edition) ?? null;
 
@@ -45,6 +47,12 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#2a2d31] rounded-2xl p-3 gap-2">
       <ClientChoix client={panier.client} onChange={(c) => onChange({ ...panier, client: c })} />
+      <button
+        onClick={() => setNoteOuverte(true)}
+        className="text-left text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] px-3 py-2 truncate"
+      >
+        📝 {panier.note ? <span>{panier.note}</span> : <span className="opacity-60">Ajouter une note au ticket</span>}
+      </button>
 
       {panier.annulation_de && (
         <div className="text-sm rounded-lg bg-[#4a1f1f] px-3 py-1.5">
@@ -65,29 +73,39 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
             <button
               key={l.cle}
               onClick={() => setEdition(l.cle)}
-              className={`text-left rounded-lg px-3 py-2 border ${
+              className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[3.25rem_1fr_auto] gap-x-2 items-start ${
                 surbrillance === l.cle ? "border-[#2B8AD1]" : aConfirmer ? "border-[#E67E22]" : "border-transparent"
               } ${retour ? "bg-[#3a1d1d]" : "bg-[#1f2125]"} hover:brightness-125`}
             >
-              <div className={`flex justify-between gap-2 ${retour ? "text-[#ff6b6b]" : ""}`}>
-                <span className="font-semibold">
-                  {l.qty} × {l.titre}
+              {/* Colonne quantité : réservée, alignée à droite, rien d'autre n'y descend. */}
+              <span className={`text-right font-bold text-lg leading-6 tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>
+                {l.qty}×
+              </span>
+              <span className="min-w-0">
+                <span className={`block font-semibold leading-6 ${retour ? "text-[#ff6b6b]" : ""}`}>
+                  {l.titre}
                   {l.variante_titre && <span className="font-normal opacity-80"> / {l.variante_titre}</span>}
                 </span>
-                <span className="font-semibold whitespace-nowrap">{ctsVersChf(totalLigne(l))}</span>
-              </div>
-              <div className="flex justify-between gap-2 text-xs opacity-70">
-                <span>
+                <span className="block text-xs opacity-70">
                   {l.sku ?? (l.type === "libre" ? "article à la volée" : "")} · {ctsVersChf(l.prix_unitaire_cts)} / pce
                   {l.rabais_ligne_cts !== 0 &&
                     ` · rabais ${l.rabais_ligne_pct ? `${l.rabais_ligne_pct} %` : ctsVersChf(Math.abs(l.rabais_ligne_cts))}`}
+                  {l.order_unit ? ` · par ${l.order_unit}` : ""}
                   {retour && (l.origine_numero ? ` · retour de ${l.origine_numero}` : " · retour sans ticket")}
                 </span>
-                {alertes.includes("hors_stock_continue") && <span className="text-[#f4c27a]">sur commande</span>}
-                {alertes.includes("hors_stock_deny") && <span className="text-[#ff8a8a]">rupture</span>}
-                {aConfirmer && <span className="text-[#f4c27a]">à confirmer</span>}
-              </div>
-              {avis?.[l.cle] && <div className="text-xs text-[#f4c27a]">⚠ {avis[l.cle]}</div>}
+                {l.commentaire && <span className="block text-xs italic opacity-80">« {l.commentaire} »</span>}
+                {(alertes.includes("hors_stock_continue") || alertes.includes("hors_stock_deny") || aConfirmer) && (
+                  <span className="block text-xs">
+                    {alertes.includes("hors_stock_continue") && <span className="text-[#f4c27a]">sur commande </span>}
+                    {alertes.includes("hors_stock_deny") && <span className="text-[#ff8a8a]">rupture </span>}
+                    {aConfirmer && <span className="text-[#f4c27a]">· à confirmer</span>}
+                  </span>
+                )}
+                {avis?.[l.cle] && <span className="block text-xs text-[#f4c27a]">⚠ {avis[l.cle]}</span>}
+              </span>
+              <span className={`text-right font-semibold leading-6 tabular-nums whitespace-nowrap ${retour ? "text-[#ff6b6b]" : ""}`}>
+                {ctsVersChf(totalLigne(l))}
+              </span>
             </button>
           );
         })}
@@ -153,6 +171,13 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
           onFermer={() => setRabaisOuvert(false)}
         />
       )}
+      {noteOuverte && (
+        <NoteTicket
+          note={panier.note}
+          onValider={(n) => { onChange({ ...panier, note: n }); setNoteOuverte(false); }}
+          onFermer={() => setNoteOuverte(false)}
+        />
+      )}
       {volee && (
         <ArticleVolee
           onAjouter={(l) => { onChange({ ...panier, lignes: [...panier.lignes, l] }); setVolee(false); }}
@@ -215,8 +240,12 @@ function EditeurLigne({
   const qteMax = deTicket ? (ligne.origine_qty ?? 0) - (ligne.origine_deja_qty ?? 0) : 999;
   const alertes = alertesLigne(ligne);
 
+  // Vente par multiple (tag orderunitN) : une ligne VENDUE avance par pas de N
+  // et reste un multiple de N. Les retours, eux, se rendent à la pièce.
+  const pas = !retour ? pasVente(ligne.order_unit) : 1;
   function changerQte(delta: number) {
-    const abs = Math.min(Math.max(1, Math.abs(ligne.qty) + delta), qteMax);
+    let abs = Math.min(Math.max(pas, Math.abs(ligne.qty) + delta * pas), qteMax);
+    if (!retour) abs = arrondirMultiple(abs, ligne.order_unit);
     onChange(recalculerLigne({ ...ligne, qty: retour ? -abs : abs }));
   }
 
@@ -251,6 +280,9 @@ function EditeurLigne({
         <button onClick={() => changerQte(1)} className="w-12 h-12 rounded-xl bg-[#1f2125] text-2xl">+</button>
         {deTicket && <span className="text-xs opacity-70">max {qteMax}</span>}
       </div>
+      {pas > 1 && (
+        <div className="text-sm text-[#7fb8e6]">Cet article se vend par multiple de {pas} pièces dans la même couleur.</div>
+      )}
 
       {!deTicket && (
         <div className="flex flex-col gap-2">
@@ -281,14 +313,6 @@ function EditeurLigne({
         </div>
       )}
 
-      {!deTicket && (
-        <button
-          onClick={() => onChange(basculerRetour(ligne))}
-          className={`h-12 rounded-xl font-semibold ${retour ? "bg-[#1f2125]" : "bg-[#c0392b]"}`}
-        >
-          {retour ? "↪ Remettre en vente" : "↩ Retour (passer en négatif)"}
-        </button>
-      )}
 
       {retour && !deTicket && (
         <div className="flex flex-col gap-1">
@@ -301,6 +325,17 @@ function EditeurLigne({
           />
         </div>
       )}
+
+      <div className="flex flex-col gap-1">
+        <span className="text-sm opacity-80">Commentaire (imprimé sous l&apos;article)</span>
+        <input
+          value={ligne.commentaire ?? ""}
+          maxLength={300}
+          onChange={(e) => onChange({ ...ligne, commentaire: e.target.value })}
+          placeholder="ex. coloris à confirmer, livré avec housse…"
+          className={champClasse}
+        />
+      </div>
 
       {alertes.includes("prix_zero") && (
         <label className="flex items-center gap-2 text-sm text-[#f4c27a]">
@@ -321,8 +356,15 @@ function EditeurLigne({
         <div className="text-sm text-[#f4c27a]">⚠ Article Expo / Soldes : normalement ni repris ni échangé.</div>
       )}
 
-      <div className="flex justify-between">
-        <button onClick={onSupprimer} className="h-11 px-4 rounded-lg bg-[#1f2125] text-[#ff8a8a]">Retirer la ligne</button>
+      <div className="flex items-end justify-between gap-2">
+        <div className="flex flex-col items-start gap-1">
+          <button onClick={onSupprimer} className="h-11 px-4 rounded-lg bg-[#1f2125] text-[#ff8a8a]">Retirer la ligne</button>
+          {!deTicket && (
+            <button onClick={() => onChange(basculerRetour(ligne))} className="text-xs underline opacity-70 hover:opacity-100 px-1">
+              {retour ? "↪ remettre en vente" : "↩ passer en retour"}
+            </button>
+          )}
+        </div>
         <button onClick={onFermer} className="h-11 px-6 rounded-lg bg-[#2B8AD1] font-semibold">OK</button>
       </div>
     </Modale>
@@ -409,69 +451,47 @@ function ArticleVolee({ onAjouter, onFermer }: { onAjouter: (l: LigneCaisse) => 
 }
 
 // ── Client du ticket ─────────────────────────────────────────────────────────
-type ClientTrouve = { id: number; nom?: string | null; prenom?: string | null; societe?: string | null; npa?: string | null; ville?: string | null; numero_client?: string | null };
-
-function libelleClient(c: ClientTrouve): string {
-  const nom = [c.prenom, c.nom].filter(Boolean).join(" ");
-  return [c.societe, nom].filter(Boolean).join(" — ") || c.numero_client || `Client ${c.id}`;
-}
-
 function ClientChoix({ client, onChange }: { client: ClientPanier; onChange: (c: ClientPanier) => void }) {
   const [ouvert, setOuvert] = useState(false);
-  const [q, setQ] = useState("");
-  const [res, setRes] = useState<ClientTrouve[]>([]);
-  const champ = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!ouvert || q.trim().length < 2) {
-      setRes([]);
-      return;
-    }
-    const ctrl = new AbortController();
-    const t = window.setTimeout(async () => {
-      try {
-        const r = await fetch(`/api/clients?q=${encodeURIComponent(q.trim())}&limit=6`, { signal: ctrl.signal });
-        const j = await r.json();
-        setRes((j.clients ?? []) as ClientTrouve[]);
-      } catch {
-        /* recherche abandonnée */
-      }
-    }, 300);
-    return () => {
-      window.clearTimeout(t);
-      ctrl.abort();
-    };
-  }, [q, ouvert]);
-
-  if (!ouvert) {
-    return (
-      <div className="flex justify-between items-center rounded-lg bg-[#1f2125] px-3 py-2">
-        <span>👤 {client ? <span className="font-semibold">{client.libelle}</span> : <span className="opacity-70">Client de passage</span>}</span>
-        <span className="flex gap-2 text-sm">
-          {client && <button onClick={() => onChange(null)} className="underline opacity-70">retirer</button>}
-          <button onClick={() => { setOuvert(true); setTimeout(() => champ.current?.focus(), 0); }} className="underline">
-            {client ? "changer" : "choisir un client"}
-          </button>
-        </span>
-      </div>
-    );
-  }
   return (
-    <div className="rounded-lg bg-[#1f2125] p-2 flex flex-col gap-1">
-      <div className="flex gap-2">
-        <input ref={champ} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, société, e-mail, téléphone…" className={`${champClasse} flex-1`} />
-        <button onClick={() => setOuvert(false)} className="px-3 rounded-lg bg-[#2a2d31]">✕</button>
-      </div>
-      {res.map((c) => (
-        <button
-          key={c.id}
-          onClick={() => { onChange({ id: c.id, libelle: libelleClient(c) }); setOuvert(false); setQ(""); }}
-          className="text-left rounded-lg hover:bg-[#33373c] px-2 py-1.5 text-sm"
-        >
-          <span className="font-semibold">{libelleClient(c)}</span>
-          <span className="opacity-60"> {[c.npa, c.ville].filter(Boolean).join(" ")}</span>
+    <>
+      <div className="flex justify-between items-center gap-2 rounded-lg bg-[#1f2125] px-3 py-2">
+        <span className="truncate">
+          👤 {client ? <span className="font-semibold">{client.libelle}</span> : <span className="opacity-70">Client de passage</span>}
+        </span>
+        <button onClick={() => setOuvert(true)} className="shrink-0 px-3 h-9 rounded-lg bg-[#2B8AD1] text-sm font-semibold">
+          {client ? "Changer" : "Choisir un client"}
         </button>
-      ))}
-    </div>
+      </div>
+      {ouvert && (
+        <ClientRecherche
+          actuel={client}
+          onChoisir={(c) => { onChange(c); setOuvert(false); }}
+          onFermer={() => setOuvert(false)}
+        />
+      )}
+    </>
+  );
+}
+
+// ── Note du ticket ───────────────────────────────────────────────────────────
+function NoteTicket({ note, onValider, onFermer }: { note: string; onValider: (n: string) => void; onFermer: () => void }) {
+  const [texte, setTexte] = useState(note);
+  return (
+    <Modale titre="Note du ticket" onFermer={onFermer}>
+      <div className="text-sm opacity-70">Imprimée en bas du ticket. 500 caractères au plus.</div>
+      <textarea
+        autoFocus
+        value={texte}
+        maxLength={500}
+        onChange={(e) => setTexte(e.target.value)}
+        rows={4}
+        className="rounded-lg bg-[#1f2125] border border-[#3a3d42] p-3 outline-none focus:border-[#2B8AD1]"
+      />
+      <div className="flex justify-between">
+        <button onClick={() => onValider("")} className="h-11 px-4 rounded-lg bg-[#1f2125]">Effacer</button>
+        <button onClick={() => onValider(texte.trim())} className="h-11 px-6 rounded-lg bg-[#2B8AD1] font-semibold">OK</button>
+      </div>
+    </Modale>
   );
 }

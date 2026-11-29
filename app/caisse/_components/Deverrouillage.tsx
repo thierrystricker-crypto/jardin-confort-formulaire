@@ -121,12 +121,11 @@ export default function Deverrouillage({ vendeurs, initialisation, onDeverrouill
             ))}
           </div>
           <div className="h-5 text-sm text-[#ff8a8a]">{erreur}</div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-3 select-none" style={{ touchAction: "manipulation" }}>
             {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((c) => (
               <button
                 key={c}
-                onClick={() => taper(c)}
-                disabled={envoi}
+                onPointerDown={(e) => { e.preventDefault(); taper(c); }}
                 className="w-20 h-20 rounded-2xl bg-[#2a2d31] hover:bg-[#33373c] text-3xl font-semibold"
               >
                 {c}
@@ -142,14 +141,13 @@ export default function Deverrouillage({ vendeurs, initialisation, onDeverrouill
               ← Retour
             </button>
             <button
-              onClick={() => taper("0")}
-              disabled={envoi}
+              onPointerDown={(e) => { e.preventDefault(); taper("0"); }}
               className="w-20 h-20 rounded-2xl bg-[#2a2d31] hover:bg-[#33373c] text-3xl font-semibold"
             >
               0
             </button>
             <button
-              onClick={() => setCode((c) => c.slice(0, -1))}
+              onPointerDown={(e) => { e.preventDefault(); setCode((c) => c.slice(0, -1)); }}
               className="w-20 h-20 rounded-2xl bg-[#2a2d31] hover:bg-[#33373c] text-2xl"
             >
               ⌫

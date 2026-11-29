@@ -3,7 +3,7 @@
 //
 // POST → encaisser un ticket (vente, retour, échange ou annulation).
 //   Corps : { id (uuid généré par le navigateur), client_id?, rabais_panier,
-//             total_attendu_cts, annulation?, lignes: LigneCaisse[], paiements[] }
+//             total_attendu_cts, annulation?, note?, lignes: LigneCaisse[], paiements[] }
 //   1. session caisse obligatoire : le vendeur vient du cookie signé, jamais du corps ;
 //   2. RPC encaisser_vente_caisse : tout ou rien, numéro attribué par la base ;
 //   3. sortie de stock Shopify des lignes vendues (décrément seul).
@@ -132,6 +132,7 @@ export async function POST(request: NextRequest) {
       rabais_panier_pct: totaux.rabais_panier_pct,
       total_attendu_cts: entier(body.total_attendu_cts),
       annulation: body.annulation === true,
+      note: typeof body.note === "string" ? body.note.trim().slice(0, 500) || null : null,
       lignes: lignes.map(ligneVersRpc),
       paiements,
     };

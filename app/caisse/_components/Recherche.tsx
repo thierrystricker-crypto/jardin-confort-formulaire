@@ -134,7 +134,10 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
             }
           }}
           placeholder={mode === "codebarres" ? "Scanner un article…" : "Nom, SKU ou EAN — Entrée pour un code exact"}
-          autoComplete="off"
+          name="f-caisse-recherche-article"
+          autoComplete="new-password"
+          data-form-type="other"
+          spellCheck={false}
           className="flex-1 h-12 rounded-xl bg-[#2a2d31] border border-[#3a3d42] px-4 text-lg outline-none focus:border-[#2B8AD1]"
         />
         {saisie && (
@@ -196,51 +199,71 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
           {groupeOuvert ? (
             <div>
               <button onClick={() => setOuvert(null)} className="mb-2 text-sm underline opacity-80">← Tous les produits</button>
-              <div className="font-semibold mb-2">{groupeOuvert.titre} <span className="opacity-60 text-sm">{groupeOuvert.marque}</span></div>
-              <div className={mode === "cartes" ? "grid grid-cols-2 xl:grid-cols-3 gap-2" : "flex flex-col gap-1"}>
+              <div className="font-semibold mb-2 flex items-baseline gap-3 flex-wrap">
+                <span>{groupeOuvert.titre} <span className="opacity-60 text-sm">{groupeOuvert.marque}</span></span>
+                <button
+                  onClick={() => { setSaisie(groupeOuvert.titre); champ.current?.focus(); }}
+                  className="text-sm font-normal underline opacity-80"
+                  title="Relancer la recherche sur le nom du produit pour voir toutes ses variantes"
+                >
+                  Voir tous les coloris / variantes ›
+                </button>
+              </div>
+              <div className={mode === "cartes" ? "grid grid-cols-3 lg:grid-cols-4 gap-2" : "flex flex-col gap-1"}>
                 {groupeOuvert.variantes.map((it) => (
                   <TuileVariante key={it.id} item={it} compact={mode === "liste"} onAjouter={onAjouter} />
                 ))}
               </div>
             </div>
           ) : mode === "cartes" ? (
-            <div className="grid grid-cols-2 xl:grid-cols-3 gap-2">
-              {groupes.map((g) => (
-                <button
-                  key={g.key}
-                  onClick={() => (g.variantes.length === 1 ? onAjouter(g.variantes[0]) : setOuvert(g.key))}
-                  className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1"
-                >
-                  <div className="h-28 bg-white rounded-lg flex items-center justify-center overflow-hidden">
-                    {g.image && <img src={g.image} alt="" className="max-h-28 object-contain" />}
-                  </div>
-                  <div className="text-sm font-semibold leading-tight line-clamp-2">{g.titre}</div>
-                  <div className="text-xs opacity-70">{g.marque}</div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span>
-                      {g.prixMin === g.prixMax ? g.prixMin.toFixed(2) : `${g.prixMin.toFixed(2)} – ${g.prixMax.toFixed(2)}`}
-                      {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
-                    </span>
-                    <span className="text-xs opacity-80">
-                      {g.variantes.length > 1 ? `${g.variantes.length} var.` : ""} {g.nbConnus ? `· ${g.stockTotal} en stock` : ""}
-                    </span>
-                  </div>
-                </button>
-              ))}
+            <div className="grid grid-cols-3 lg:grid-cols-4 gap-2">
+              {groupes.map((g) => {
+                // Photo de la variante TROUVÉE (pas l'image principale du produit) et,
+                // s'il n'y en a qu'une, son nom : la carte dit ce qu'on va vendre.
+                const seule = g.variantes.length === 1 ? g.variantes[0] : null;
+                const image = g.variantes[0]?.variantImage || g.image;
+                return (
+                  <button
+                    key={g.key}
+                    onClick={() => setOuvert(g.key)}
+                    className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1"
+                  >
+                    <div className="aspect-square bg-white rounded-lg flex items-center justify-center overflow-hidden p-1">
+                      {image && <img src={image} alt="" className="max-h-full max-w-full object-contain" />}
+                    </div>
+                    <div className="text-sm font-semibold leading-tight line-clamp-2">{g.titre}</div>
+                    <div className="text-sm leading-tight text-[#7fb8e6] line-clamp-1">
+                      {seule ? titreVariante(seule) || "—" : `${g.variantes.length} variantes trouvées`}
+                    </div>
+                    <div className="text-xs opacity-70">{g.marque}</div>
+                    <div className="flex justify-between items-center text-sm gap-1">
+                      <span>
+                        {g.prixMin === g.prixMax ? g.prixMin.toFixed(2) : `${g.prixMin.toFixed(2)} – ${g.prixMax.toFixed(2)}`}
+                        {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
+                      </span>
+                      {seule ? <BadgeStock item={seule} /> : <ResumeStock g={g} />}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <div className="flex flex-col gap-1">
               {groupes.map((g) => (
                 <button
                   key={g.key}
-                  onClick={() => (g.variantes.length === 1 ? onAjouter(g.variantes[0]) : setOuvert(g.key))}
+                  onClick={() => setOuvert(g.key)}
                   className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] px-3 py-2 flex justify-between gap-2"
                 >
                   <span className="truncate">
-                    <span className="font-semibold">{g.titre}</span> <span className="opacity-60 text-xs">{g.marque}</span>
+                    <span className="font-semibold">{g.titre}</span>
+                    {g.variantes.length === 1 && titreVariante(g.variantes[0]) && (
+                      <span className="text-[#7fb8e6]"> / {titreVariante(g.variantes[0])}</span>
+                    )}{" "}
+                    <span className="opacity-60 text-xs">{g.marque}</span>
                   </span>
                   <span className="whitespace-nowrap text-sm">
-                    {g.variantes.length > 1 ? `${g.variantes.length} variantes ›` : g.prixMin.toFixed(2)}
+                    {g.variantes.length > 1 ? `${g.variantes.length} variantes ›` : `${g.prixMin.toFixed(2)} ›`}
                     {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
                   </span>
                 </button>
@@ -251,6 +274,13 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
       )}
     </div>
   );
+}
+
+function ResumeStock({ g }: { g: Groupe<ItemRecherche> }) {
+  if (!g.nbConnus) return <span className="text-xs opacity-60">stock ?</span>;
+  if (g.stockTotal > 0) return <span className="text-xs text-[#7fd18b]">{g.stockTotal} en stock</span>;
+  if (g.nbSurCommande > 0) return <span className="text-xs text-[#f4c27a]">sur commande</span>;
+  return <span className="text-xs text-[#ff8a8a]">rupture</span>;
 }
 
 function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; compact: boolean; onAjouter: (i: ItemRecherche) => void }) {
@@ -269,11 +299,11 @@ function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; comp
   }
   return (
     <button onClick={() => onAjouter(item)} className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1">
-      <div className="h-24 bg-white rounded-lg flex items-center justify-center overflow-hidden">
-        {item.variantImage && <img src={item.variantImage} alt="" className="max-h-24 object-contain" />}
+      <div className="aspect-square bg-white rounded-lg flex items-center justify-center overflow-hidden p-1">
+        {item.variantImage && <img src={item.variantImage} alt="" className="max-h-full max-w-full object-contain" />}
       </div>
       <div className="text-sm leading-tight line-clamp-2">{nom}</div>
-      <div className="text-xs opacity-60">{item.sku}</div>
+      <div className="text-xs opacity-60">{item.sku}{item.orderUnit && item.orderUnit > 1 ? ` · par ${item.orderUnit}` : ""}</div>
       <div className="flex justify-between items-center text-sm">
         <span>
           {promo && <span className="line-through opacity-50 text-xs mr-1">{item.compareAtPrice}</span>}

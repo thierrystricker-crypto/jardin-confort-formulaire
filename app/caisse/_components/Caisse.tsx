@@ -24,6 +24,7 @@ import {
   CLE_RAPPEL,
   nouvelleCle,
   nouvelUuid,
+  quantiteApresAjout,
   recalculerLigne,
   type ItemRecherche,
   type Panier,
@@ -79,7 +80,8 @@ export default function Caisse() {
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState("");
   const [fin, setFin] = useState<FinVente | null>(null);
-  const [reprise, setReprise] = useState<Panier | null>(null);
+  const [reprise, setReprise] = useState<{ panier: Panier; autreVendeur: boolean } | null>(null);
+  const [alerteStock, setAlerteStock] = useState<{ item: ItemRecherche; qty: number } | null>(null);
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
@@ -173,8 +175,11 @@ export default function Caisse() {
     derniereActivite.current = Date.now();
     setSession(s);
     const local = lirePanierLocal();
-    if (local.lignes.length && local.vendeur_id && local.vendeur_id !== s.vendeur_id) {
-      setReprise(local);
+    if (local.lignes.length) {
+      // Des articles attendent dans le panier : on le dit, toujours (même vendeur
+      // compris) — sinon on continue à scanner par-dessus un ancien ticket.
+      setPanierBrut(local);
+      setReprise({ panier: local, autreVendeur: Boolean(local.vendeur_id && local.vendeur_id !== s.vendeur_id) });
     } else {
       setPanier({ ...local, vendeur_id: s.vendeur_id });
     }
@@ -237,8 +242,14 @@ export default function Caisse() {
   }
 
   // ── Panier ──
-  function ajouter(item: ItemRecherche) {
-    const { lignes, cle } = ajouterArticle(panier.lignes, item);
+  function ajouter(item: ItemRecherche, horsStockConfirme = false) {
+    // Pas assez en stock (stock connu) : on demande avant d'ajouter.
+    const qty = quantiteApresAjout(panier.lignes, item);
+    if (!horsStockConfirme && item.stock !== null && qty > item.stock) {
+      setAlerteStock({ item, qty });
+      return;
+    }
+    const { lignes, cle } = ajouterArticle(panier.lignes, item, horsStockConfirme);
     setPanier({ ...panier, vendeur_id: panier.vendeur_id ?? session?.vendeur_id ?? null, lignes });
     setSurbrillance(cle);
     window.setTimeout(() => setSurbrillance((c) => (c === cle ? null : c)), 1500);
@@ -276,6 +287,7 @@ export default function Caisse() {
           rabais_panier: panier.rabais,
           total_attendu_cts: totaux.total_cts,
           annulation,
+          note: panier.note,
           lignes: panier.lignes,
           paiements,
         }),
@@ -334,7 +346,7 @@ export default function Caisse() {
       body: JSON.stringify({
         libelle,
         client_id: panier.client?.id ?? null,
-        panier: { lignes: panier.lignes, rabais: panier.rabais, client: panier.client, annulation_de: panier.annulation_de },
+        panier: { lignes: panier.lignes, rabais: panier.rabais, client: panier.client, annulation_de: panier.annulation_de, note: panier.note },
         nb_articles: totaux.nb_articles,
         total_cts: totaux.total_cts,
       }),
@@ -353,7 +365,7 @@ export default function Caisse() {
     const res = await fetch(`/api/caisse/attente/${id}`);
     const json = await res.json();
     if (!res.ok) return setInfo(json.error || "Erreur");
-    const p = json.ticket.panier as Pick<Panier, "lignes" | "rabais" | "client" | "annulation_de">;
+    const p = json.ticket.panier as Pick<Panier, "lignes" | "rabais" | "client" | "annulation_de"> & { note?: string };
 
     // Prix gardés tels qu'annoncés ; stock relu en direct ; changement de prix signalé.
     const nouveauxAvis: Record<string, string> = {};
@@ -380,7 +392,7 @@ export default function Caisse() {
       } catch { /* stock non relu : on garde celui du panier */ }
     }
     await fetch(`/api/caisse/attente/${id}`, { method: "DELETE" });
-    setPanier({ ...PANIER_VIDE, ...p, lignes, vendeur_id: session?.vendeur_id ?? null });
+    setPanier({ ...PANIER_VIDE, ...p, note: p.note ?? "", lignes, vendeur_id: session?.vendeur_id ?? null });
     setAvis(nouveauxAvis);
     setAttenteOuverte(false);
     void chargerAttentes();
@@ -473,24 +485,61 @@ export default function Caisse() {
       {reprise && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-[#2a2d31] rounded-2xl p-6 flex flex-col gap-3">
-            <div className="text-lg font-semibold">Un ticket est en cours sur ce poste</div>
-            <div className="opacity-80">{reprise.lignes.length} ligne(s), commencé par un autre vendeur. Le reprendre ?</div>
+            <div className="text-lg font-semibold">⚠ Le panier contient déjà des articles</div>
+            <div className="opacity-80">
+              {reprise.panier.lignes.length} ligne(s) · CHF {ctsVersChf(calculerTotaux(reprise.panier.lignes, reprise.panier.rabais).total_cts)}
+              {reprise.autreVendeur ? " — commencé par un autre vendeur." : " — ticket non terminé."}
+            </div>
+            <div className="max-h-40 overflow-y-auto text-sm rounded-lg bg-[#1f2125] p-2">
+              {reprise.panier.lignes.map((l) => (
+                <div key={l.cle} className={l.qty < 0 ? "text-[#ff6b6b]" : ""}>
+                  {l.qty} × {l.titre}{l.variante_titre ? ` / ${l.variante_titre}` : ""}
+                </div>
+              ))}
+            </div>
             <button
-              onClick={() => { setPanier({ ...reprise, vendeur_id: session.vendeur_id }); setReprise(null); }}
+              onClick={() => { setPanier({ ...reprise.panier, vendeur_id: session.vendeur_id }); setReprise(null); }}
               className="h-12 rounded-xl bg-[#2B8AD1] font-semibold"
             >
-              Reprendre le ticket en cours
+              Continuer ce ticket
+            </button>
+            <button onClick={() => { setReprise(null); setLibelleAttente(""); }} className="h-12 rounded-xl bg-[#1f2125]">
+              ⏸ Le mettre en attente
             </button>
             <button
-              onClick={async () => {
-                setPanierBrut(reprise);
-                setReprise(null);
-                setLibelleAttente("");
-              }}
-              className="h-12 rounded-xl bg-[#1f2125]"
+              onClick={() => { setPanier({ ...PANIER_VIDE, vendeur_id: session.vendeur_id }); setAvis({}); setReprise(null); }}
+              className="h-12 rounded-xl bg-[#1f2125] text-[#ff8a8a]"
             >
-              Le mettre en attente
+              🗑 Vider le panier
             </button>
+          </div>
+        </div>
+      )}
+
+      {alerteStock && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#2a2d31] rounded-2xl p-6 flex flex-col gap-3">
+            <div className="text-lg font-semibold text-[#f4c27a]">⚠ Stock insuffisant</div>
+            <div>
+              <span className="font-semibold">{alerteStock.item.variant}</span> n&apos;est actuellement pas en stock en quantité
+              suffisante : {Math.max(alerteStock.item.stock ?? 0, 0)} en stock, {alerteStock.qty} dans le panier.
+            </div>
+            <div className="text-sm opacity-80">
+              {alerteStock.item.inventoryPolicy === "DENY"
+                ? "🔴 Article NON réassortable (fin de série) : à vérifier avant de vendre."
+                : "Article réassortable : le complément sera commandé au fournisseur."}
+            </div>
+            <div className="font-semibold">Voulez-vous l&apos;ajouter malgré tout ?</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => { setAlerteStock(null); setFocusSignal((n) => n + 1); }} className="h-12 rounded-xl bg-[#1f2125]">Non</button>
+              <button
+                autoFocus
+                onClick={() => { const it = alerteStock.item; setAlerteStock(null); ajouter(it, true); }}
+                className="h-12 rounded-xl bg-[#E67E22] text-black font-bold"
+              >
+                Oui, l&apos;ajouter
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -49,6 +49,8 @@ export type LigneCaisse = {
   origine_deja_qty?: number | null;
   origine_deja_cts?: number | null;  // positif : montant déjà remboursé
   motif_retour?: string | null;
+  commentaire?: string | null;       // texte libre imprimé sous l'article (≤ 300)
+  order_unit?: number | null;        // vente par multiple de N (tag orderunitN) — écran seulement
 };
 
 export type RabaisPanier =
@@ -277,6 +279,7 @@ export function ligneVersRpc(l: LigneCaisse): Record<string, unknown> {
     origine_vente_id: l.origine_vente_id ?? null,
     origine_position: l.origine_position ?? null,
     motif_retour: l.qty < 0 ? (l.motif_retour ?? "").trim() || null : null,
+    commentaire: (l.commentaire ?? "").trim().slice(0, 300) || null,
   };
 }
 

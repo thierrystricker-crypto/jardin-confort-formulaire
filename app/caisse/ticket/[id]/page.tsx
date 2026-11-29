@@ -33,6 +33,7 @@ type Vente = {
   tva_taux: number;
   tva_cts: number;
   payee_at: string;
+  note: string | null;
 };
 
 type Ligne = {
@@ -47,6 +48,7 @@ type Ligne = {
   total_ligne_cts: number;
   origine_vente_id: string | null;
   motif_retour: string | null;
+  commentaire: string | null;
 };
 
 type Paiement = { moyen: "cash" | "carte"; sens: "encaissement" | "remboursement"; montant_cts: number; recu_cts: number | null; rendu_cts: number | null; simule: boolean };
@@ -165,6 +167,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
               <div className="t-ligne t-petit"><span>  Rabais</span><span>{ctsVersChf(-l.rabais_ligne_cts)}</span></div>
             )}
             {l.qty < 0 && <div className="t-petit">  Retour{l.motif_retour ? ` — ${l.motif_retour}` : ""}</div>}
+            {l.commentaire && <div className="t-petit" style={{ fontStyle: "italic" }}>  {l.commentaire}</div>}
           </div>
         ))}
 
@@ -206,6 +209,12 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
           </div>
         ))}
 
+        {vente.note && (
+          <>
+            <div className="t-sep" />
+            <div style={{ whiteSpace: "pre-wrap" }}>{vente.note}</div>
+          </>
+        )}
         <div className="t-sep" />
         <div className="t-centre t-petit">Merci de votre visite !</div>
       </div>
