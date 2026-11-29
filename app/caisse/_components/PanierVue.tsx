@@ -100,8 +100,14 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
                 </span>
                 <span className="block text-xs opacity-70">
                   {l.sku ?? (l.type === "libre" ? "article à la volée" : "")} · {ctsVersChf(l.prix_unitaire_cts)} / pce
-                  {l.rabais_ligne_cts !== 0 &&
-                    ` · rabais ${l.rabais_ligne_pct ? `${l.rabais_ligne_pct} %` : ctsVersChf(Math.abs(l.rabais_ligne_cts))}`}
+                  {(() => {
+                    const r = detailRemise(l);
+                    const morceaux: string[] = [];
+                    if (r.soldePct) morceaux.push(`soldé −${r.soldePct} %`);
+                    if (l.rabais_ligne_cts !== 0) morceaux.push(`rabais ${l.rabais_ligne_pct ? `${l.rabais_ligne_pct} %` : ctsVersChf(Math.abs(l.rabais_ligne_cts))}`);
+                    if (r.soldePct && l.rabais_ligne_cts !== 0) morceaux.push(`remise totale −${r.totalPct} %`);
+                    return morceaux.length ? ` · ${morceaux.join(" · ")}` : "";
+                  })()}
                   {l.order_unit ? ` · par ${l.order_unit}` : ""}
                   {retour && (l.origine_numero ? ` · retour de ${l.origine_numero}` : " · retour sans ticket")}
                 </span>
@@ -116,7 +122,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
                 {avis?.[l.cle] && <span className="block text-xs text-[#f4c27a]">⚠ {avis[l.cle]}</span>}
               </span>
               <span className={`text-right font-semibold leading-6 tabular-nums whitespace-nowrap ${retour ? "text-[#ff6b6b]" : ""}`}>
-                {ctsVersChf(totalLigne(l))}
+                <span className="text-xs font-normal opacity-60 mr-1">CHF</span>{ctsVersChf(totalLigne(l))}
               </span>
             </button>
           );
@@ -269,6 +275,65 @@ const champClasse = "h-11 rounded-lg bg-[#1f2125] border border-[#3a3d42] px-3 o
 // une action rare : un lien discret en bas.
 // Garde-fou 0.– : un rabais qui ramène la ligne à 0.– (100 %) n'est appliqué
 // qu'après confirmation explicite « article offert ».
+// ── Remise cumulée : prix soldé (compare_at Shopify) + rabais de ligne ───────
+// Le vendeur doit voir ce que le client économise EN TOUT par rapport au prix
+// normal, pas seulement le rabais qu'il vient d'ajouter.
+function pct1(part: number, base: number): number {
+  return base > 0 ? Math.round((part / base) * 1000) / 10 : 0;
+}
+
+function detailRemise(l: LigneCaisse) {
+  const q = Math.abs(l.qty);
+  const solde = Boolean(l.compare_at_cts && l.compare_at_cts > l.prix_unitaire_cts);
+  const normalCts = solde ? q * (l.compare_at_cts as number) : q * l.prix_unitaire_cts;
+  const soldeCts = solde ? q * ((l.compare_at_cts as number) - l.prix_unitaire_cts) : 0;
+  const rabaisCts = Math.abs(l.rabais_ligne_cts);
+  const totalCts = soldeCts + rabaisCts;
+  return {
+    solde,
+    normalCts,
+    soldeCts,
+    soldePct: solde ? pct1((l.compare_at_cts as number) - l.prix_unitaire_cts, l.compare_at_cts as number) : 0,
+    rabaisCts,
+    totalCts,
+    totalPct: pct1(totalCts, normalCts),
+  };
+}
+
+function DetailRemise({ ligne: l }: { ligne: LigneCaisse }) {
+  const r = detailRemise(l);
+  if (!r.solde && r.rabaisCts === 0) return null;
+  const q = Math.abs(l.qty);
+  return (
+    <div className="text-sm flex flex-col gap-0.5 tabular-nums">
+      {r.solde && (
+        <>
+          <div className="flex justify-between opacity-70">
+            <span>Prix normal {q} × {ctsVersChf(l.compare_at_cts as number)}</span>
+            <span>{ctsVersChf(r.normalCts)}</span>
+          </div>
+          <div className="flex justify-between text-[#ff8a8a]">
+            <span>Soldé −{r.soldePct} %</span>
+            <span>−{ctsVersChf(r.soldeCts)}</span>
+          </div>
+        </>
+      )}
+      {r.rabaisCts > 0 && (
+        <div className="flex justify-between opacity-90">
+          <span>Rabais{l.rabais_ligne_pct ? ` ${l.rabais_ligne_pct} %` : ""}{r.solde ? " (sur le prix soldé)" : ""}</span>
+          <span>−{ctsVersChf(r.rabaisCts)}</span>
+        </div>
+      )}
+      {r.solde && r.rabaisCts > 0 && (
+        <div className="flex justify-between font-semibold border-t border-[#3a3d42] pt-0.5 text-[#f4c27a]">
+          <span>Remise totale −{r.totalPct} %</span>
+          <span>−{ctsVersChf(r.totalCts)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EditeurLigne({
   ligne,
   onChange,
@@ -343,7 +408,9 @@ function EditeurLigne({
             </div>
           </div>
           <div className="text-right shrink-0">
-            <div className={`text-3xl font-bold tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>{ctsVersChf(total)}</div>
+            <div className={`text-3xl font-bold tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>
+              <span className="text-lg font-semibold opacity-70 mr-1.5">CHF</span>{ctsVersChf(total)}
+            </div>
             <div className="text-xs opacity-70 tabular-nums">
               {ligne.qty} × {ctsVersChf(ligne.prix_unitaire_cts)}
               {ligne.rabais_ligne_cts !== 0 && ` − ${ctsVersChf(Math.abs(ligne.rabais_ligne_cts))}`}
@@ -393,10 +460,7 @@ function EditeurLigne({
                   />
                   <button onClick={appliquerRabais} className="h-10 px-3 rounded-lg bg-[#2B8AD1] shrink-0">OK</button>
                 </div>
-                <div className="text-sm opacity-80 h-5">
-                  {ligne.rabais_ligne_cts !== 0 &&
-                    `Rabais ${ligne.rabais_ligne_pct ? `${ligne.rabais_ligne_pct} % ` : ""}: ${ctsVersChf(Math.abs(ligne.rabais_ligne_cts))}`}
-                </div>
+                <DetailRemise ligne={ligne} />
               </>
             ) : (
               <div className="text-sm opacity-80">Remboursé au prix payé sur le ticket d&apos;origine.</div>

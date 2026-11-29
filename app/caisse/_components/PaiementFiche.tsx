@@ -184,7 +184,7 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
                   {nomClient(c.client)}
                   <span className="opacity-60 text-sm"> · {[c.client.npa, c.client.ville].filter(Boolean).join(" ")} · {dateCourte(c.date_document)}{c.statut ? ` · ${c.statut}` : ""}</span>
                 </span>
-                <span className="tabular-nums">{c.total_cts !== null ? ctsVersChf(c.total_cts) : "—"}</span>
+                <span className="tabular-nums">{c.total_cts !== null ? `CHF ${ctsVersChf(c.total_cts)}` : "—"}</span>
               </button>
             ))}
           </div>
@@ -208,7 +208,7 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
               </div>
               <div className="flex justify-between text-lg font-semibold border-t border-[#3a3d42] pt-1 mt-1">
                 <span>Total de la commande</span>
-                <span className="tabular-nums">{cmd.total_cts !== null ? ctsVersChf(cmd.total_cts) : "—"}</span>
+                <span className="tabular-nums">{cmd.total_cts !== null ? `CHF ${ctsVersChf(cmd.total_cts)}` : "—"}</span>
               </div>
               {statutDouteux && <div className="text-sm text-[#ff8a8a]">⚠ Statut « {cmd.statut} » : vérifie que cette commande est toujours valable.</div>}
             </div>
@@ -229,7 +229,7 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
               {cmd.encaissements.length > 0 && (
                 <div className="flex justify-between font-semibold border-t border-[#3a3d42] pt-1">
                   <span>Total connu</span>
-                  <span className="tabular-nums">{ctsVersChf(connusCts)}</span>
+                  <span className="tabular-nums">CHF {ctsVersChf(connusCts)}</span>
                 </div>
               )}
               {cmd.demandes.length > 0 && (
@@ -296,7 +296,7 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
                 </div>
                 {tranche === "solde" && (
                   <div className="text-sm opacity-80">
-                    Estimation : total {ctsVersChf(totalCts)} − connus {ctsVersChf(connusCts)} = <span className="font-semibold">{ctsVersChf(estimationCts)}</span>
+                    Estimation : total CHF {ctsVersChf(totalCts)} − connus CHF {ctsVersChf(connusCts)} = <span className="font-semibold">CHF {ctsVersChf(estimationCts)}</span>
                     {" "}(<span className="italic">estimation, pas un reste à payer</span>)
                   </div>
                 )}
