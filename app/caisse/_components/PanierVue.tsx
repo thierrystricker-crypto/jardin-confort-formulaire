@@ -32,9 +32,10 @@ type Props = {
   onAttente: () => void;
   onVider: () => void;
   onListe: () => void;   // créer une liste d'achat avec ce panier
+  onDetail: (productId: string, varianteId?: string | null) => void; // panneau détail article
 };
 
-export default function PanierVue({ panier, totaux, surbrillance, avis, onChange, onPayer, onAttente, onVider, onListe }: Props) {
+export default function PanierVue({ panier, totaux, surbrillance, avis, onChange, onPayer, onAttente, onVider, onListe, onDetail }: Props) {
   const [edition, setEdition] = useState<string | null>(null);
   const [rabaisOuvert, setRabaisOuvert] = useState(false);
   const [volee, setVolee] = useState(false);
@@ -196,6 +197,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
             setEdition(null);
           }}
           onFermer={() => setEdition(null)}
+          onDetail={ligneEditee.type === "shopify" && ligneEditee.product_id ? () => { const l = ligneEditee; setEdition(null); onDetail(l.product_id as string, l.shopify_variant_id); } : null}
         />
       )}
       {rabaisOuvert && (
@@ -351,11 +353,13 @@ function EditeurLigne({
   onChange,
   onSupprimer,
   onFermer,
+  onDetail,
 }: {
   ligne: LigneCaisse;
   onChange: (l: LigneCaisse) => void;
   onSupprimer: () => void;
   onFermer: () => void;
+  onDetail: (() => void) | null;
 }) {
   const [modeRabais, setModeRabais] = useState<"pct" | "chf">(ligne.rabais_ligne_pct ? "pct" : "chf");
   const [saisieRabais, setSaisieRabais] = useState(
@@ -418,6 +422,16 @@ function EditeurLigne({
               {ligne.sku ?? "article à la volée"}
               {retour && (ligne.origine_numero ? ` · retour de ${ligne.origine_numero}` : " · retour sans ticket")}
             </div>
+            {(onDetail || ligne.url_fiche) && (
+              <div className="flex gap-2 mt-1.5 text-sm">
+                {onDetail && (
+                  <button onClick={onDetail} className="px-2.5 py-1 rounded-lg bg-[#1f2125] hover:bg-[#33373c]">📦 Variantes · ✨ recommandés</button>
+                )}
+                {ligne.url_fiche && (
+                  <a href={ligne.url_fiche} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-[#1f2125] hover:bg-[#33373c]">↗ jardin-confort.ch</a>
+                )}
+              </div>
+            )}
           </div>
           <div className="text-right shrink-0">
             <div className={`text-3xl font-bold tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>

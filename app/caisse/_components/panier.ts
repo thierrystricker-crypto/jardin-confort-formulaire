@@ -99,6 +99,7 @@ export function itemVersLigne(item: ItemRecherche): LigneCaisse {
     variante_titre: titreVariante(item) || null,
     image: item.variantImage || item.productImage || null,
     fournisseur: item.vendor || null,
+    url_fiche: item.productUrl && !item.productUrl.includes("myshopify.com") ? item.productUrl : null,
     qty: pas,
     order_unit: pas > 1 ? pas : null,
     prix_unitaire_cts: chfVersCts(item.price) ?? 0,

@@ -25,7 +25,16 @@ type Props = {
   onMode: (m: ModeAffichage) => void;
   onAjouter: (item: ItemRecherche) => void;
   focusSignal: number; // incrémenté par le parent pour rendre le focus au champ
+  onDetail: (productId: string, varianteId?: string | null) => void; // panneau détail article
+  texteExterne: { texte: string; n: number } | null; // recherche lancée par le parent (recommandations)
+  serieTest: boolean; // série TEST : affiche le temps de réponse du scan (mesure C1)
 };
+
+/** Lien vers la fiche du webshop — seulement si elle est publiée (pas l'adresse myshopify de repli). */
+export function urlWebshop(url: string | null | undefined): string | null {
+  if (!url || url.includes("myshopify.com")) return null;
+  return url;
+}
 
 function prix(i: ItemRecherche): string {
   return ctsVersChf(chfVersCts(i.price) ?? 0);
@@ -40,7 +49,7 @@ function BadgeStock({ item }: { item: ItemRecherche }) {
   );
 }
 
-export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Props) {
+export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDetail, texteExterne, serieTest }: Props) {
   const [saisie, setSaisie] = useState("");
   const [items, setItems] = useState<ItemRecherche[]>([]);
   const [charge, setCharge] = useState(false);
@@ -51,6 +60,16 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
   const champ = useRef<HTMLInputElement>(null);
   const exactEnCours = useRef(false);
   const sansMemoire = useChampSansMemoire();
+  // Mesure du scan (série TEST) : la décision d'un index local EAN/SKU en dépend (doc 23).
+  const [tempsScan, setTempsScan] = useState<number[]>([]);
+
+  useEffect(() => {
+    if (!texteExterne) return;
+    if (mode === "codebarres") onMode("cartes");
+    setSaisie(texteExterne.texte);
+    setOuvert(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [texteExterne?.n]);
 
   useEffect(() => {
     champ.current?.focus();
@@ -93,8 +112,11 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
     setCharge(true);
     setMessage("");
     try {
+      const t0 = performance.now();
       const res = await fetch(`/api/shopify-search?exact=${encodeURIComponent(code)}`);
       const json = await res.json();
+      const duree = (performance.now() - t0) / 1000;
+      setTempsScan((t) => [duree, ...t].slice(0, 20));
       if (!res.ok) throw new Error(json.error || "Erreur de recherche");
       const trouves = (json.items ?? []) as ItemRecherche[];
       if (trouves.length === 1) {
@@ -162,6 +184,12 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
           </button>
         ))}
         {charge && <span className="ml-2 self-center opacity-70">Recherche…</span>}
+        {serieTest && tempsScan.length > 0 && (
+          <span className="ml-auto self-center text-xs opacity-60 tabular-nums" title="Temps de réponse du scan (code exact), série TEST seulement">
+            scan {tempsScan[0].toFixed(2).replace(".", ",")} s · moy. {(tempsScan.reduce((a, b) => a + b, 0) / tempsScan.length).toFixed(2).replace(".", ",")} s
+            ({tempsScan.length}) · max {Math.max(...tempsScan).toFixed(2).replace(".", ",")} s
+          </span>
+        )}
       </div>
 
       {message && <div className="mt-2 text-sm text-[#f4c27a]">{message}</div>}
@@ -201,13 +229,33 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
               <button onClick={() => setOuvert(null)} className="mb-2 text-sm underline opacity-80">← Tous les produits</button>
               <div className="font-semibold mb-2 flex items-baseline gap-3 flex-wrap">
                 <span>{groupeOuvert.titre} <span className="opacity-60 text-sm">{groupeOuvert.marque}</span></span>
-                <button
-                  onClick={() => { setSaisie(groupeOuvert.titre); champ.current?.focus(); }}
-                  className="text-sm font-normal underline opacity-80"
-                  title="Relancer la recherche sur le nom du produit pour voir toutes ses variantes"
-                >
-                  Voir tous les coloris / variantes ›
-                </button>
+                {groupeOuvert.variantes[0]?.productId ? (
+                  <button
+                    onClick={() => onDetail(groupeOuvert.variantes[0].productId as string)}
+                    className="text-sm font-normal px-3 py-1 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]"
+                    title="Toutes les variantes avec leur stock, et les articles recommandés"
+                  >
+                    📦 Toutes les variantes · ✨ recommandés
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => { setSaisie(groupeOuvert.titre); champ.current?.focus(); }}
+                    className="text-sm font-normal underline opacity-80"
+                    title="Relancer la recherche sur le nom du produit pour voir toutes ses variantes"
+                  >
+                    Voir tous les coloris / variantes ›
+                  </button>
+                )}
+                {urlWebshop(groupeOuvert.variantes[0]?.productUrl) && (
+                  <a
+                    href={urlWebshop(groupeOuvert.variantes[0]?.productUrl) as string}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm font-normal px-3 py-1 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]"
+                  >
+                    ↗ jardin-confort.ch
+                  </a>
+                )}
               </div>
               <div className={mode === "cartes" ? "grid grid-cols-3 lg:grid-cols-4 gap-2" : "flex flex-col gap-1"}>
                 {groupeOuvert.variantes.map((it) => (

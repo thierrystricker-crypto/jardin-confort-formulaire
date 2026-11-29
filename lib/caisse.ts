@@ -60,6 +60,7 @@ export type LigneCaisse = {
   commande_numero?: string | null;
   tranche?: TrancheFiche | null;
   commande_client?: string | null;   // nom du client de la commande — écran seulement
+  url_fiche?: string | null;         // fiche publiée sur le webshop — écran seulement
 };
 
 /** true si le panier est un paiement fiche (une seule ligne, type "fiche"). */

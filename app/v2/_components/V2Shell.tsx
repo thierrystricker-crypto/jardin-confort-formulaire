@@ -34,6 +34,7 @@ const MENU: Groupe[] = [
       { href: "/v2", label: "Offres & commandes", icon: "🏠" },
       { href: "/v2/clients", label: "Clients", icon: "👥" },
       { href: "/v2/listes-achat", label: "Listes d'achat", icon: "🛒" },
+      { href: "/caisse", label: "Caisse magasin", icon: "🧾", externe: true },
       { href: "/v2/todo", label: "To-do du jour", icon: "☑️" },
     ],
   },

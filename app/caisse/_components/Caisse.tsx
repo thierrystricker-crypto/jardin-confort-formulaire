@@ -17,6 +17,7 @@ import PanierVue from "./PanierVue";
 import Encaissement, { type PaiementSaisi } from "./Encaissement";
 import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
 import PaiementFiche from "./PaiementFiche";
+import DetailArticle from "./DetailArticle";
 import {
   CLE_DERNIER_TICKET,
   PANIER_VIDE,
@@ -90,6 +91,8 @@ export default function Caisse() {
   const [creerListe, setCreerListe] = useState(false);
   const [choisirListe, setChoisirListe] = useState(false);
   const [ficheOuverte, setFicheOuverte] = useState(false);
+  const [detail, setDetail] = useState<{ productId: string; varianteId?: string | null } | null>(null);
+  const [texteExterne, setTexteExterne] = useState<{ texte: string; n: number } | null>(null);
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
@@ -476,6 +479,9 @@ export default function Caisse() {
           onMode={(m) => { setMode(m); try { window.localStorage.setItem(CLE_MODE, m); } catch { /* ignore */ } }}
           onAjouter={ajouter}
           focusSignal={focusSignal}
+          onDetail={(productId, varianteId) => setDetail({ productId, varianteId })}
+          texteExterne={texteExterne}
+          serieTest={etat.serie === "TEST"}
         />
         <PanierVue
           panier={panier}
@@ -487,6 +493,7 @@ export default function Caisse() {
           onAttente={() => setLibelleAttente("")}
           onVider={vider}
           onListe={() => setCreerListe(true)}
+          onDetail={(productId, varianteId) => setDetail({ productId, varianteId })}
         />
       </div>
 
@@ -555,6 +562,16 @@ export default function Caisse() {
             </button>
           </div>
         </div>
+      )}
+
+      {detail && (
+        <DetailArticle
+          productId={detail.productId}
+          varianteId={detail.varianteId}
+          onFermer={() => { setDetail(null); setFocusSignal((n) => n + 1); }}
+          onAjouter={(item) => ajouter(item)}
+          onChercher={(texte) => { setDetail(null); setTexteExterne((t) => ({ texte, n: (t?.n ?? 0) + 1 })); }}
+        />
       )}
 
       {ficheOuverte && (
