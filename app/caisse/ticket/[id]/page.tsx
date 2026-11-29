@@ -235,15 +235,14 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         )}
         {/* ── Pied de page : conditions de vente (tous les tickets) ── */}
         <div className="t-sep" />
-        <div className="t-centre t-petit" style={{ lineHeight: 1.35 }}>
-          Conditions générales de vente : www.jardin-confort.ch/conditions
-          <br />
-          Marchandise reçue et contrôlée en parfait état. Les articles soldés ne sont ni repris ni échangés.
-          <br />
-          *Preuve de paiement valable uniquement avec la quittance de paiement annexe.
-          <br />
-          Merci beaucoup pour votre visite !
+        {/* Un seul paragraphe qui coule : aucun retour à la ligne forcé, et l'adresse
+            ne se coupe jamais en deux. */}
+        <div className="t-petit" style={{ lineHeight: 1.3, textAlign: "justify", hyphens: "auto" }} lang="fr">
+          CGV : <span style={{ whiteSpace: "nowrap" }}>jardin-confort.ch/conditions</span>. Marchandise reçue et
+          contrôlée en parfait état. Les articles soldés ne sont ni repris ni échangés. *Preuve de paiement valable
+          uniquement avec la quittance de paiement annexe.
         </div>
+        <div className="t-centre t-petit" style={{ marginTop: 3 }}>Merci beaucoup pour votre visite !</div>
 
         {/* ── Bon cadeau webshop : seulement sur une vente encaissée ── */}
         {(vente.type === "vente" || vente.type === "echange") && vente.total_cts > 0 && (
