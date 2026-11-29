@@ -271,10 +271,10 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                 const seule = g.variantes.length === 1 ? g.variantes[0] : null;
                 const image = g.variantes[0]?.variantImage || g.image;
                 return (
+                  <div key={g.key} className="relative">
                   <button
-                    key={g.key}
                     onClick={() => setOuvert(g.key)}
-                    className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1"
+                    className="w-full h-full text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1"
                   >
                     <div className="aspect-square bg-white rounded-lg flex items-center justify-center overflow-hidden p-1">
                       {image && <img src={image} alt="" className="max-h-full max-w-full object-contain" />}
@@ -292,16 +292,18 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                       {seule ? <BadgeStock item={seule} /> : <ResumeStock g={g} />}
                     </div>
                   </button>
+                  <LienWebshop url={seule ? seule.productUrl : g.url} />
+                  </div>
                 );
               })}
             </div>
           ) : (
             <div className="flex flex-col gap-1">
               {groupes.map((g) => (
+                <div key={g.key} className="flex items-stretch gap-1">
                 <button
-                  key={g.key}
                   onClick={() => setOuvert(g.key)}
-                  className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] pl-1.5 pr-3 py-1.5 flex items-center justify-between gap-2"
+                  className="flex-1 min-w-0 text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] pl-1.5 pr-3 py-1.5 flex items-center justify-between gap-2"
                 >
                   <Vignette src={g.variantes[0]?.variantImage || g.image} />
                   <span className="truncate flex-1 min-w-0">
@@ -316,12 +318,37 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                     {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
                   </span>
                 </button>
+                <LienWebshop url={g.variantes.length === 1 ? g.variantes[0].productUrl : g.url} ligne />
+                </div>
               ))}
             </div>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+// Petit lien « ↗ » vers la fiche du webshop, posé PAR-DESSUS la carte (un lien
+// ne peut pas vivre dans un bouton). Masqué si la fiche n'est pas publiée.
+function LienWebshop({ url, ligne }: { url: string | null | undefined; ligne?: boolean }) {
+  const u = urlWebshop(url);
+  if (!u) return null;
+  return (
+    <a
+      href={u}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      title="Voir la fiche sur jardin-confort.ch"
+      className={
+        ligne
+          ? "shrink-0 w-10 rounded-lg bg-[#2a2d31] hover:bg-[#33373c] flex items-center justify-center text-sm opacity-80"
+          : "absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center text-sm"
+      }
+    >
+      ↗
+    </a>
   );
 }
 
@@ -346,18 +373,22 @@ function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; comp
   const nom = titreVariante(item) || item.variant;
   if (compact) {
     return (
-      <button onClick={() => onAjouter(item)} className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] pl-1.5 pr-3 py-1.5 flex items-center justify-between gap-2">
-        <Vignette src={item.variantImage} />
-        <span className="truncate flex-1 min-w-0">{nom} <span className="opacity-60 text-xs">{item.sku}</span></span>
-        <span className="whitespace-nowrap text-sm flex items-center gap-2">
-          {promo && <span className="line-through opacity-50 text-xs">{item.compareAtPrice}</span>}
-          {prix(item)} <BadgeStock item={item} />
-        </span>
-      </button>
+      <div className="flex items-stretch gap-1">
+        <button onClick={() => onAjouter(item)} className="flex-1 min-w-0 text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] pl-1.5 pr-3 py-1.5 flex items-center justify-between gap-2">
+          <Vignette src={item.variantImage} />
+          <span className="truncate flex-1 min-w-0">{nom} <span className="opacity-60 text-xs">{item.sku}</span></span>
+          <span className="whitespace-nowrap text-sm flex items-center gap-2">
+            {promo && <span className="line-through opacity-50 text-xs">{item.compareAtPrice}</span>}
+            {prix(item)} <BadgeStock item={item} />
+          </span>
+        </button>
+        <LienWebshop url={item.productUrl} ligne />
+      </div>
     );
   }
   return (
-    <button onClick={() => onAjouter(item)} className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1">
+    <div className="relative">
+    <button onClick={() => onAjouter(item)} className="w-full h-full text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1">
       <div className="aspect-square bg-white rounded-lg flex items-center justify-center overflow-hidden p-1">
         {item.variantImage && <img src={item.variantImage} alt="" className="max-h-full max-w-full object-contain" />}
       </div>
@@ -372,5 +403,7 @@ function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; comp
         <BadgeStock item={item} />
       </div>
     </button>
+    <LienWebshop url={item.productUrl} />
+    </div>
   );
 }
