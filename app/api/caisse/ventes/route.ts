@@ -196,8 +196,16 @@ export async function GET(request: NextRequest) {
   const q = (request.nextUrl.searchParams.get("q") ?? "").trim();
   const jourParam = request.nextUrl.searchParams.get("jour") ?? "";
   const jour = /^\d{4}-\d{2}-\d{2}$/.test(jourParam) ? jourParam : aujourdhuiZurich();
+  // Période facultative : du `jour` au `au` inclus, 62 jours au plus.
+  const auParam = request.nextUrl.searchParams.get("au") ?? "";
+  let au = /^\d{4}-\d{2}-\d{2}$/.test(auParam) && auParam >= jour ? auParam : jour;
+  const maxAu = new Date(Date.parse(`${jour}T12:00:00Z`) + 61 * 86400_000).toISOString().slice(0, 10);
+  if (au > maxAu) au = maxAu;
 
-  let requete = supabaseAdmin.from("ventes_caisse").select(COLONNES_LISTE).order("payee_at", { ascending: false }).limit(200);
+  // 1000 = plafond PostgREST : au-delà, la réponse serait tronquée sans le dire,
+  // d'où le drapeau `tronque` renvoyé à la page.
+  const LIMITE = 1000;
+  let requete = supabaseAdmin.from("ventes_caisse").select(COLONNES_LISTE).order("payee_at", { ascending: false }).limit(LIMITE);
 
   if (q) {
     // Recherche : numéro de ticket, ou nom / société du client (instantané figé au paiement).
@@ -206,11 +214,13 @@ export async function GET(request: NextRequest) {
       `numero.ilike.*${motif}*,client_snapshot->>nom.ilike.*${motif}*,client_snapshot->>societe.ilike.*${motif}*`
     );
   } else {
-    const { debut, fin } = bornesJour(jour);
+    const { debut } = bornesJour(jour);
+    const { fin } = bornesJour(au);
     requete = requete.gte("payee_at", debut).lt("payee_at", fin);
   }
 
   const { data, error } = await requete;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ jour: q ? null : jour, ventes: data ?? [] });
+  const ventes = data ?? [];
+  return NextResponse.json({ jour: q ? null : jour, au: q ? null : au, ventes, tronque: ventes.length >= LIMITE });
 }
