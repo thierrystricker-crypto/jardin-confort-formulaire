@@ -110,7 +110,11 @@ export async function GET(request: NextRequest) {
     if (brut.length < 2) return NextResponse.json({ error: "Scanne le QR de la commande ou tape son numéro" }, { status: 400 });
 
     // ── Un numéro de document (CMD-80666, et on reconnaît DEV- pour le refuser) ──
-    const num = brut.toUpperCase().match(/\b(CMD|DEV)-[0-9][0-9-]*\b/)?.[0];
+    // Un numéro seul (« 80666 ») est lu comme « CMD-80666 » : c'est ce que le
+    // vendeur tape le plus souvent.
+    const num = /^\d{3,}$/.test(brut)
+      ? `CMD-${brut}`
+      : brut.toUpperCase().match(/\b(CMD|DEV)-[0-9][0-9-]*\b/)?.[0];
     if (num) {
       if (num.startsWith("DEV-")) {
         return NextResponse.json({ error: `${num} est une offre : seules les commandes CMD- se paient en caisse. Transforme d'abord l'offre en commande.` }, { status: 400 });
