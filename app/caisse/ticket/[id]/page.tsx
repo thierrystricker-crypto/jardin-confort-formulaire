@@ -21,7 +21,7 @@ type Vente = {
   id: string;
   numero: string;
   test: boolean;
-  type: "vente" | "retour" | "echange" | "annulation";
+  type: "vente" | "retour" | "echange" | "annulation" | "paiement_fiche";
   vente_origine_id: string | null;
   vendeur_prenom: string;
   client_snapshot: { nom?: string | null; prenom?: string | null; societe?: string | null; numero_client?: string | null } | null;
@@ -49,6 +49,9 @@ type Ligne = {
   origine_vente_id: string | null;
   motif_retour: string | null;
   commentaire: string | null;
+  type?: string;
+  commande_numero?: string | null;
+  tranche?: string | null;
 };
 
 type Paiement = { moyen: "cash" | "carte"; sens: "encaissement" | "remboursement"; montant_cts: number; recu_cts: number | null; rendu_cts: number | null; simule: boolean };
@@ -58,6 +61,7 @@ const TITRES: Record<Vente["type"], string> = {
   retour: "RETOUR",
   echange: "ÉCHANGE",
   annulation: "ANNULATION",
+  paiement_fiche: "PAIEMENT SUR COMMANDE",
 };
 
 export default function TicketPage({ params }: { params: Promise<{ id: string }> }) {
@@ -156,7 +160,18 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         {nomClient && <div className="t-ligne"><span>Client</span><span>{nomClient}</span></div>}
         <div className="t-sep" />
 
-        {lignes.map((l) => (
+        {lignes.map((l) => l.type === "fiche" ? (
+          // Paiement fiche : le montant encaissé CE JOUR, rien d'autre. Ni « soldé »,
+          // ni reste à payer : l'app ne connaît pas les virements directs (l'acquittement
+          // relève de la comptabilité).
+          <div key={l.position} style={{ marginBottom: 3 }}>
+            <div className="t-fort">{l.tranche === "solde" ? "Paiement" : "Acompte"} sur commande {l.commande_numero}</div>
+            <div className="t-ligne t-petit">
+              <span>{l.qty < 0 ? "Annulation du paiement" : "Montant encaissé ce jour"}</span>
+              <span className="t-fort" style={{ fontSize: 11.5 }}>{ctsVersChf(l.qty * l.prix_unitaire_cts)}</span>
+            </div>
+          </div>
+        ) : (
           <div key={l.position} style={{ marginBottom: 3 }}>
             <div>{l.titre}{l.variante_titre ? ` / ${l.variante_titre}` : ""}</div>
             <div className="t-ligne t-petit">

@@ -10,12 +10,13 @@
 // le mettre en attente.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { calculerTotaux, ctsVersChf, type LigneCaisse } from "@/lib/caisse";
+import { calculerTotaux, ctsVersChf, estPaiementFiche, type LigneCaisse } from "@/lib/caisse";
 import Deverrouillage, { type SessionCaissePublique, type VendeurPublic } from "./Deverrouillage";
 import Recherche, { type ModeAffichage } from "./Recherche";
 import PanierVue from "./PanierVue";
 import Encaissement, { type PaiementSaisi } from "./Encaissement";
 import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
+import PaiementFiche from "./PaiementFiche";
 import {
   CLE_DERNIER_TICKET,
   PANIER_VIDE,
@@ -53,7 +54,7 @@ type TicketAttente = { id: string; libelle: string | null; vendeur_prenom: strin
 
 type LigneTicket = {
   position: number;
-  type: "shopify" | "libre";
+  type: "shopify" | "libre" | "fiche";
   shopify_variant_id: string | null;
   product_id: string | null;
   sku: string | null;
@@ -66,6 +67,9 @@ type LigneTicket = {
   inventory_policy: "DENY" | "CONTINUE" | null;
   deja_retourne_qty: number;
   deja_retourne_cts: number;
+  commande_slug: string | null;
+  commande_numero: string | null;
+  tranche: "acompte" | "solde" | null;
 };
 
 export default function Caisse() {
@@ -85,6 +89,7 @@ export default function Caisse() {
   const [alerteStock, setAlerteStock] = useState<{ item: ItemRecherche; qty: number } | null>(null);
   const [creerListe, setCreerListe] = useState(false);
   const [choisirListe, setChoisirListe] = useState(false);
+  const [ficheOuverte, setFicheOuverte] = useState(false);
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
@@ -142,14 +147,15 @@ export default function Caisse() {
     window.addEventListener("pointerdown", geste);
     window.addEventListener("keydown", geste);
     const t = window.setInterval(() => {
-      if (Date.now() - derniereActivite.current > INACTIVITE_MS && !envoi) void verrouiller();
+      // Jamais pendant un encaissement : une part carte peut déjà être débitée.
+      if (Date.now() - derniereActivite.current > INACTIVITE_MS && !envoi && !encaisser) void verrouiller();
     }, 15000);
     return () => {
       window.removeEventListener("pointerdown", geste);
       window.removeEventListener("keydown", geste);
       window.clearInterval(t);
     };
-  }, [session, envoi, verrouiller]);
+  }, [session, envoi, encaisser, verrouiller]);
 
   // ── F9 : réimprimer le dernier ticket du poste ──
   useEffect(() => {
@@ -233,6 +239,9 @@ export default function Caisse() {
         origine_net_cts: l.net_cts,
         origine_deja_qty: l.deja_retourne_qty,
         origine_deja_cts: l.deja_retourne_cts,
+        commande_slug: l.commande_slug,
+        commande_numero: l.commande_numero,
+        tranche: l.tranche,
       };
       lignes.push(recalculerLigne(base));
     }
@@ -246,6 +255,10 @@ export default function Caisse() {
 
   // ── Panier ──
   function ajouter(item: ItemRecherche, horsStockConfirme = false) {
+    if (estPaiementFiche(panier.lignes)) {
+      setInfo("Paiement fiche en cours : il est seul sur son ticket. Encaisse-le (ou vide le panier) avant d'ajouter des articles.");
+      return;
+    }
     // Pas assez en stock (stock connu) : on demande avant d'ajouter.
     const qty = quantiteApresAjout(panier.lignes, item);
     if (!horsStockConfirme && item.stock !== null && qty > item.stock) {
@@ -262,6 +275,24 @@ export default function Caisse() {
     if (!window.confirm("Vider le panier ?")) return;
     setPanier({ ...PANIER_VIDE, vendeur_id: session?.vendeur_id ?? null });
     setAvis({});
+  }
+
+  // ── Paiement fiche (acompte / solde d'une commande CMD-) ──
+  function ouvrirPaiementFiche() {
+    if (panier.lignes.length) {
+      setInfo("Le panier contient déjà des articles : un paiement fiche est seul sur son ticket. Encaisse ou mets le panier en attente d'abord.");
+      return;
+    }
+    setFicheOuverte(true);
+  }
+
+  function encaisserFiche(ligne: LigneCaisse) {
+    setFicheOuverte(false);
+    setPanier({ ...PANIER_VIDE, vendeur_id: session?.vendeur_id ?? null, lignes: [ligne] });
+    setAvis({});
+    setErreur("");
+    setIdTicket(nouvelUuid());
+    setEncaisser(true);
   }
 
   // ── Encaissement ──
@@ -415,6 +446,9 @@ export default function Caisse() {
           <span className="px-2 py-0.5 rounded bg-[#E67E22] text-black font-bold">SÉRIE TEST — tickets TKT-TEST, non valables</span>
         )}
         <span className="ml-auto">Vendeur : <span className="font-semibold">{session.prenom}</span></span>
+        <button onClick={ouvrirPaiementFiche} className="px-3 py-1.5 rounded-lg bg-[#2B8AD1] hover:brightness-110 font-semibold" title="Acompte ou solde d'une commande CMD-">
+          💳 Paiement fiche
+        </button>
         <button onClick={() => { void chargerAttentes(); setAttenteOuverte(true); }} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">
           ⏸ En attente ({attentes.length})
         </button>
@@ -523,6 +557,10 @@ export default function Caisse() {
         </div>
       )}
 
+      {ficheOuverte && (
+        <PaiementFiche onFermer={() => { setFicheOuverte(false); setFocusSignal((n) => n + 1); }} onEncaisser={encaisserFiche} />
+      )}
+
       {creerListe && (
         <CreerListeAchat
           lignes={panier.lignes}
@@ -545,6 +583,10 @@ export default function Caisse() {
           onFermer={() => setChoisirListe(false)}
           onCharger={({ nom, lignes, ecartees, sansPrix }) => {
             setChoisirListe(false);
+            if (estPaiementFiche(panier.lignes)) {
+              setInfo("Paiement fiche en cours : il est seul sur son ticket. Encaisse-le avant de charger une liste.");
+              return;
+            }
             // Ajout À LA SUITE du panier (comme dans le formulaire d'offre).
             setPanier({ ...panier, vendeur_id: panier.vendeur_id ?? session.vendeur_id, lignes: [...panier.lignes, ...lignes] });
             const morceaux = [`Liste « ${nom} » ajoutée : ${lignes.length} ligne(s).`];

@@ -11,6 +11,7 @@ import {
   blocagesEncaissement,
   chfVersCts,
   ctsVersChf,
+  estPaiementFiche,
   rabaisDepuisChf,
   rabaisDepuisPct,
   totalLigne,
@@ -40,6 +41,8 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
   const [noteOuverte, setNoteOuverte] = useState(false);
   const blocages = blocagesEncaissement(panier.lignes);
   const ligneEditee = panier.lignes.find((l) => l.cle === edition) ?? null;
+  // Paiement fiche : une seule ligne, sans rabais, sans article ajouté (migration 038).
+  const fiche = estPaiementFiche(panier.lignes);
 
   function majLigne(l: LigneCaisse) {
     onChange({ ...panier, lignes: panier.lignes.map((x) => (x.cle === l.cle ? l : x)) });
@@ -47,7 +50,14 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#2a2d31] rounded-2xl p-3 gap-2">
-      <ClientChoix client={panier.client} onChange={(c) => onChange({ ...panier, client: c })} />
+      {fiche ? (
+        <div className="rounded-lg bg-[#1f2125] px-3 py-2">
+          👤 <span className="font-semibold">{panier.lignes[0]?.commande_client || "Client de la commande"}</span>
+          <span className="text-sm opacity-60"> — client de la commande (imprimé sur le ticket)</span>
+        </div>
+      ) : (
+        <ClientChoix client={panier.client} onChange={(c) => onChange({ ...panier, client: c })} />
+      )}
       <button
         onClick={() => setNoteOuverte(true)}
         className="text-left text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] px-3 py-2 truncate"
@@ -64,6 +74,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
         {panier.lignes.length === 0 && <div className="opacity-60 text-center mt-8">Panier vide — scanne ou cherche un article.</div>}
         {panier.lignes.map((l) => {
+          if (l.type === "fiche") return <LigneFiche key={l.cle} ligne={l} />;
           const retour = l.qty < 0;
           const alertes = alertesLigne(l);
           const aConfirmer =
@@ -112,20 +123,22 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
         })}
       </div>
 
-      <button onClick={() => setVolee(true)} className="text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] py-2">
-        ✎ Article à la volée
-      </button>
+      {!fiche && (
+        <button onClick={() => setVolee(true)} className="text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] py-2">
+          ✎ Article à la volée
+        </button>
+      )}
 
       <div className="border-t border-[#3a3d42] pt-2 text-sm flex flex-col gap-0.5">
-        <Ligne libelle={`Sous-total (${totaux.nb_articles} art.)`} valeur={ctsVersChf(totaux.sous_total_cts)} />
-        <button onClick={() => setRabaisOuvert(true)} className="flex justify-between hover:underline text-left">
+        <Ligne libelle={fiche ? "Paiement sur commande" : `Sous-total (${totaux.nb_articles} art.)`} valeur={ctsVersChf(totaux.sous_total_cts)} />
+        {!fiche && <button onClick={() => setRabaisOuvert(true)} className="flex justify-between hover:underline text-left">
           <span>
             Rabais panier
             {totaux.rabais_panier_pct ? ` (${totaux.rabais_panier_pct} %)` : ""}
             <span className="opacity-60"> — modifier</span>
           </span>
           <span>{totaux.rabais_panier_cts ? ctsVersChf(-totaux.rabais_panier_cts) : "—"}</span>
-        </button>
+        </button>}
         {totaux.arrondi_cts !== 0 && <Ligne libelle="Arrondi 5 ct" valeur={ctsVersChf(totaux.arrondi_cts)} />}
         <div className={`flex justify-between text-2xl font-bold mt-1 ${totaux.total_cts < 0 ? "text-[#ff6b6b]" : ""}`}>
           <span>{totaux.total_cts < 0 ? "À rembourser" : "Total CHF"}</span>
@@ -147,7 +160,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
         </button>
         <button
           onClick={onListe}
-          disabled={!panier.lignes.some((l) => l.qty > 0)}
+          disabled={fiche || !panier.lignes.some((l) => l.qty > 0)}
           title="Créer une liste d'achat avec ce panier (utilisable dans le formulaire d'offre)"
           className="h-12 rounded-xl bg-[#1f2125] hover:bg-[#33373c] disabled:opacity-40 text-sm"
         >
@@ -193,6 +206,27 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
           onFermer={() => setVolee(false)}
         />
       )}
+    </div>
+  );
+}
+
+// Ligne « paiement fiche » : ni éditeur, ni rabais, ni retour (annulation depuis
+// « Derniers tickets »). Pour changer le montant : vider le panier et recommencer.
+function LigneFiche({ ligne: l }: { ligne: LigneCaisse }) {
+  const retour = l.qty < 0;
+  return (
+    <div className={`rounded-lg px-3 py-3 border ${retour ? "bg-[#3a1d1d] border-[#6d2828]" : "bg-[#17324a] border-[#2B8AD1]"}`}>
+      <div className="flex justify-between gap-2 items-start">
+        <div className="min-w-0">
+          <div className={`font-semibold ${retour ? "text-[#ff6b6b]" : ""}`}>💳 {l.titre}</div>
+          <div className="text-xs opacity-80">
+            {l.tranche === "solde" ? "Paiement fiche (solde)" : "Acompte fiche"} · commande {l.commande_numero}
+            {retour && l.origine_numero ? ` · annulation de ${l.origine_numero}` : ""}
+          </div>
+        </div>
+        <div className={`text-xl font-bold tabular-nums whitespace-nowrap ${retour ? "text-[#ff6b6b]" : ""}`}>{ctsVersChf(totalLigne(l))}</div>
+      </div>
+      <div className="text-xs opacity-60 mt-1">Seul sur son ticket · sans rabais. Pour changer le montant : 🗑 puis 💳 Paiement fiche.</div>
     </div>
   );
 }

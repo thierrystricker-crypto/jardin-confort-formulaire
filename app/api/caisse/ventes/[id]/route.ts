@@ -37,6 +37,9 @@ type LigneRow = {
   origine_position: number | null;
   motif_retour: string | null;
   commentaire: string | null;
+  commande_slug: string | null;
+  commande_numero: string | null;
+  tranche: string | null;
 };
 
 type RetourRow = {
@@ -61,7 +64,7 @@ export async function GET(_request: NextRequest, ctx: Ctx) {
     supabaseAdmin
       .from("ventes_caisse_lignes")
       .select(
-        "position, type, shopify_variant_id, product_id, sku, barcode, titre, variante_titre, qty, prix_unitaire_cts, compare_at_cts, rabais_ligne_cts, total_ligne_cts, net_cts, inventory_policy, origine_vente_id, origine_position, motif_retour, commentaire"
+        "position, type, shopify_variant_id, product_id, sku, barcode, titre, variante_titre, qty, prix_unitaire_cts, compare_at_cts, rabais_ligne_cts, total_ligne_cts, net_cts, inventory_policy, origine_vente_id, origine_position, motif_retour, commentaire, commande_slug, commande_numero, tranche"
       )
       .eq("vente_id", id)
       .order("position"),

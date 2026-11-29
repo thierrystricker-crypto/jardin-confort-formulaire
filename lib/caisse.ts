@@ -19,7 +19,10 @@
 export const TVA_CAISSE_POUR_MILLE = 81; // 8,1 %
 export const TVA_CAISSE_TAUX = 8.1;
 
-export type TypeLigneCaisse = "shopify" | "libre";
+// "fiche" (migration 038) : paiement d'un acompte ou du solde d'une commande
+// CMD- — seule ligne du ticket, sans rabais ni stock, qty = 1 (ou -1 à l'annulation).
+export type TypeLigneCaisse = "shopify" | "libre" | "fiche";
+export type TrancheFiche = "acompte" | "solde";
 
 export type LigneCaisse = {
   cle: string;                       // identifiant local de la ligne dans le panier
@@ -52,7 +55,17 @@ export type LigneCaisse = {
   commentaire?: string | null;       // texte libre imprimé sous l'article (≤ 300)
   order_unit?: number | null;        // vente par multiple de N (tag orderunitN) — écran seulement
   fournisseur?: string | null;       // marque Shopify (vendor) — sert à créer une liste d'achat ; écran seulement
+  // Paiement fiche (type "fiche") : la commande payée. Lue par slug côté base.
+  commande_slug?: string | null;
+  commande_numero?: string | null;
+  tranche?: TrancheFiche | null;
+  commande_client?: string | null;   // nom du client de la commande — écran seulement
 };
+
+/** true si le panier est un paiement fiche (une seule ligne, type "fiche"). */
+export function estPaiementFiche(lignes: LigneCaisse[]): boolean {
+  return lignes.some((l) => l.type === "fiche");
+}
 
 export type RabaisPanier =
   | { mode: "aucun" }
@@ -169,7 +182,8 @@ export function montantRetourOrigine(args: {
 
 /** Passe une ligne en retour (ou la remet en vente) : qty et rabais changent de signe. */
 export function basculerRetour(l: LigneCaisse): LigneCaisse {
-  if (l.origine_vente_id) {
+  if (l.origine_vente_id || l.type === "fiche") {
+    // Une ligne fiche ne passe jamais en retour (annulation depuis son ticket).
     // Une ligne rappelée d'un ticket reste un retour : on la retire du panier à la place.
     return l;
   }
@@ -281,6 +295,9 @@ export function ligneVersRpc(l: LigneCaisse): Record<string, unknown> {
     origine_position: l.origine_position ?? null,
     motif_retour: l.qty < 0 ? (l.motif_retour ?? "").trim() || null : null,
     commentaire: (l.commentaire ?? "").trim().slice(0, 300) || null,
+    commande_slug: l.type === "fiche" ? l.commande_slug ?? null : null,
+    commande_numero: l.type === "fiche" ? l.commande_numero ?? null : null,
+    tranche: l.type === "fiche" ? l.tranche ?? null : null,
   };
 }
 
@@ -309,6 +326,12 @@ const MESSAGES_RPC: Record<string, string> = {
   PAIEMENT_INVALIDE: "Paiement invalide.",
   PAIEMENT_SENS_INVALIDE: "Paiement invalide.",
   PAIEMENTS_DIFFERENTS_DU_TOTAL: "Les paiements ne correspondent pas au total.",
+  FICHE_SEULE_SUR_LE_TICKET: "Un paiement fiche est seul sur son ticket : pas d'articles avec.",
+  PAS_DE_RABAIS_SUR_UNE_FICHE: "Pas de rabais sur un paiement fiche.",
+  LIGNE_FICHE_INVALIDE: "Montant du paiement fiche invalide (multiple de 5 centimes, sans rabais).",
+  TRANCHE_INVALIDE: "Choisir acompte ou solde.",
+  COMMANDE_INVALIDE: "Commande introuvable, ou ce n'est pas une commande CMD-.",
+  REMBOURSEMENT_FICHE_SANS_TICKET: "Un paiement fiche ne se rembourse que depuis son ticket (Derniers tickets → Retour / annuler).",
 };
 
 /** Extrait le code (« TOTAL_DIFFERENT (base …) » → TOTAL_DIFFERENT) et son message. */

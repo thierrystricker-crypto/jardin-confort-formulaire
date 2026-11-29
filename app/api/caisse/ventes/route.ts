@@ -1,7 +1,7 @@
 // app/api/caisse/ventes/route.ts
 // Tickets de la caisse (C1, 29.11.2026).
 //
-// POST → encaisser un ticket (vente, retour, échange ou annulation).
+// POST → encaisser un ticket (vente, retour, échange, annulation ou paiement fiche).
 //   Corps : { id (uuid généré par le navigateur), client_id?, rabais_panier,
 //             total_attendu_cts, annulation?, note?, lignes: LigneCaisse[], paiements[] }
 //   1. session caisse obligatoire : le vendeur vient du cookie signé, jamais du corps ;
@@ -120,6 +120,21 @@ export async function POST(request: NextRequest) {
         npa: cl.npa,
         ville: cl.ville,
       };
+    }
+
+    // Paiement fiche sans client choisi : le ticket porte le client de la
+    // COMMANDE (relue par slug, lecture seule — rien n'est écrit dans offres).
+    const fiche = lignes.find((l) => l.type === "fiche");
+    if (fiche && !clientSnapshot && typeof fiche.commande_slug === "string") {
+      const { data: cmd } = await supabaseAdmin
+        .from("offres")
+        .select("client_societe, client_nom, client_prenom, client_npa, client_ville")
+        .eq("slug", fiche.commande_slug)
+        .maybeSingle();
+      const c = cmd as { client_societe: string | null; client_nom: string | null; client_prenom: string | null; client_npa: string | null; client_ville: string | null } | null;
+      if (c) {
+        clientSnapshot = { nom: c.client_nom, prenom: c.client_prenom, societe: c.client_societe, npa: c.client_npa, ville: c.client_ville, source: "commande" };
+      }
     }
 
     const charge = {

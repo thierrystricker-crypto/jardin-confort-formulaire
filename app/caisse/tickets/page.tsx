@@ -27,7 +27,7 @@ function aujourdhui(): string {
   return new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Zurich" }).format(new Date());
 }
 
-const LIBELLE_TYPE: Record<string, string> = { vente: "Vente", retour: "Retour", echange: "Échange", annulation: "Annulation" };
+const LIBELLE_TYPE: Record<string, string> = { vente: "Vente", retour: "Retour", echange: "Échange", annulation: "Annulation", paiement_fiche: "Paiement fiche" };
 
 type Tri = "date_desc" | "date_asc" | "montant_desc" | "montant_asc" | "numero" | "vendeur" | "client";
 const TRIS: [Tri, string][] = [
@@ -160,13 +160,13 @@ export default function PageTickets() {
               <span className="w-36 text-sm opacity-80">
                 {new Date(v.payee_at).toLocaleString("fr-CH", { timeZone: "Europe/Zurich", dateStyle: "short", timeStyle: "short" })}
               </span>
-              <span className={`w-24 text-sm ${v.type !== "vente" ? "text-[#ff8a8a]" : ""}`}>{LIBELLE_TYPE[v.type] ?? v.type}</span>
+              <span className={`w-28 text-sm ${v.type === "paiement_fiche" ? "text-[#7fb8e6]" : v.type !== "vente" ? "text-[#ff8a8a]" : ""}`}>{LIBELLE_TYPE[v.type] ?? v.type}</span>
               <span className="w-24 text-sm">{v.vendeur_prenom}</span>
               <span className="flex-1 text-sm truncate opacity-90">{client || <span className="opacity-50">passage</span>}</span>
               <span className={`w-28 text-right font-semibold ${v.total_cts < 0 ? "text-[#ff6b6b]" : ""}`}>{ctsVersChf(v.total_cts)}</span>
               <div className="flex gap-2">
                 <button onClick={() => window.open(`/caisse/ticket/${v.id}`, "_blank")} className="px-3 h-9 rounded-lg bg-[#1f2125] hover:bg-[#33373c] text-sm">🧾 Voir / imprimer</button>
-                {v.type === "vente" || v.type === "echange" ? (
+                {v.type === "vente" || v.type === "echange" || v.type === "paiement_fiche" ? (
                   <button onClick={() => rappeler(v)} className="px-3 h-9 rounded-lg bg-[#5a2222] hover:bg-[#6d2828] text-sm">↩ Retour / annuler</button>
                 ) : null}
                 {stockKo && (
