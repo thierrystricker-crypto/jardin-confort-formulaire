@@ -40,7 +40,9 @@ export default function Afficheur() {
 
   return (
     <div
-      className="h-screen w-screen overflow-hidden bg-[#f6f5f1] text-[#1f2125] flex flex-col select-none"
+      className={`h-screen w-screen overflow-hidden flex flex-col select-none transition-colors duration-500 ${
+        etat.mode === "accueil" ? "bg-black text-white" : "bg-[#f6f5f1] text-[#1f2125]"
+      }`}
       onDoubleClick={() => void document.documentElement.requestFullscreen?.().catch(() => {})}
     >
       {etat.mode === "accueil" && <Accueil />}
@@ -50,7 +52,7 @@ export default function Afficheur() {
       {!pleinEcran && (
         <button
           onClick={() => void document.documentElement.requestFullscreen?.().catch(() => {})}
-          className="fixed bottom-3 right-3 text-xs px-3 py-1.5 rounded-full bg-black/10 text-black/60"
+          className={`fixed bottom-3 right-3 text-xs px-3 py-1.5 rounded-full ${etat.mode === "accueil" ? "bg-white/10 text-white/60" : "bg-black/10 text-black/60"}`}
         >
           ⛶ Plein écran (ou F11)
         </button>
