@@ -30,6 +30,14 @@ import {
   type EtatStockPicker,
   type PolitiqueStock,
 } from "@/lib/badge-stock-picker";
+import {
+  enPromo,
+  grouperParProduit,
+  prixNum,
+  titreProduit,
+  titreVariante,
+  type Groupe,
+} from "@/lib/picker-groupes";
 
 export type PickerEtenduItem = {
   id: string;
@@ -67,24 +75,6 @@ type Props<T extends PickerEtenduItem> = {
   flashId: string | null;
 };
 
-type Groupe<T> = {
-  key: string;
-  titre: string;
-  marque: string;
-  image: string;
-  url: string;
-  rang: number;
-  variantes: T[];
-  stockTotal: number;
-  nbConnus: number;
-  nbInconnus: number;
-  nbEnStock: number;
-  nbSurCommande: number;
-  nbRupture: number;
-  prixMin: number;
-  prixMax: number;
-  promo: boolean;
-};
 
 const LIBELLES_TRI: Record<Tri, string> = {
   pertinence: "Pertinence",
@@ -101,33 +91,6 @@ const LIBELLES_FILTRE: Record<FiltreStock, string> = {
   sur_commande: "Sur commande",
   rupture: "Rupture",
 };
-
-function prixNum(s: string | null | undefined): number {
-  const n = parseFloat(s ?? "");
-  return Number.isFinite(n) ? n : 0;
-}
-
-function enPromo(i: PickerEtenduItem): boolean {
-  return !!i.compareAtPrice && prixNum(i.compareAtPrice) > prixNum(i.price);
-}
-
-// Repli si l'API ne renvoie pas encore les champs produit (deploiement decale) :
-// le libelle « Produit / Variante » est construit par /api/shopify-search.
-function titreProduit(i: PickerEtenduItem): string {
-  if (i.productTitle) return i.productTitle;
-  const idx = i.variant.indexOf(" / ");
-  return idx > 0 ? i.variant.slice(0, idx) : i.variant;
-}
-
-function titreVariante(i: PickerEtenduItem): string {
-  if (i.variantTitle !== undefined) return i.variantTitle && i.variantTitle !== "Default Title" ? i.variantTitle : "";
-  const idx = i.variant.indexOf(" / ");
-  return idx > 0 ? i.variant.slice(idx + 3) : "";
-}
-
-function cleProduit(i: PickerEtenduItem): string {
-  return i.productHandle || titreProduit(i);
-}
 
 const collator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
 
@@ -232,50 +195,10 @@ export default function ShopifyPickerEtendu<T extends PickerEtenduItem>({
 
   // Groupes calcules sur TOUTES les variantes trouvees (filtre marque seul) :
   // le stock total d'un produit ne doit pas changer selon le filtre de stock.
-  const groupes = useMemo<Groupe<T>[]>(() => {
-    const map = new Map<string, Groupe<T>>();
-    items.forEach((i, idx) => {
-      if (marqueActive && i.vendor !== marqueActive) return;
-      const key = cleProduit(i);
-      let g = map.get(key);
-      if (!g) {
-        g = {
-          key,
-          titre: titreProduit(i),
-          marque: i.vendor || "",
-          image: i.productImage || i.variantImage,
-          url: i.productUrl.split("?")[0],
-          rang: idx,
-          variantes: [],
-          stockTotal: 0,
-          nbConnus: 0,
-          nbInconnus: 0,
-          nbEnStock: 0,
-          nbSurCommande: 0,
-          nbRupture: 0,
-          prixMin: Infinity,
-          prixMax: -Infinity,
-          promo: false,
-        };
-        map.set(key, g);
-      }
-      g.variantes.push(i);
-      const etat: EtatStockPicker = etatStockPicker(i.stock, i.inventoryPolicy);
-      if (etat === "inconnu") g.nbInconnus++;
-      else {
-        g.nbConnus++;
-        if (i.stock !== null && i.stock > 0) g.stockTotal += i.stock;
-        if (etat === "en_stock") g.nbEnStock++;
-        else if (etat === "sur_commande") g.nbSurCommande++;
-        else g.nbRupture++;
-      }
-      const p = prixNum(i.price);
-      if (p < g.prixMin) g.prixMin = p;
-      if (p > g.prixMax) g.prixMax = p;
-      if (enPromo(i)) g.promo = true;
-    });
-    return Array.from(map.values());
-  }, [items, marqueActive]);
+  const groupes = useMemo<Groupe<T>[]>(
+    () => grouperParProduit(marqueActive ? items.filter((i) => i.vendor === marqueActive) : items),
+    [items, marqueActive]
+  );
 
   const groupesVisibles = useMemo(() => {
     const liste = groupes

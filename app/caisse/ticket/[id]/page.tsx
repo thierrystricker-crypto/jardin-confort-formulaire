@@ -1,0 +1,219 @@
+"use client";
+
+// Ticket de caisse imprimable — rouleau 80 mm (Star TSP100), depuis le navigateur.
+//
+// ⚠️ Volontairement HORS de app/print/ : app/print/layout.tsx impose un @page A4
+// global à tout ce qu'il contient. Le ticket a son propre format.
+//
+// Contenu : en-tête Jardin-Confort, numéro, date, vendeur, client éventuel,
+// lignes TTC (retours en négatif), rabais, arrondi, total, TVA incluse (taux et
+// montant, calculée par la base sur le total final), paiements, rendu.
+// 🔴 AUCUNE information de stock (règle d'or n°1).
+// Numéro de TVA repris du pied de page des offres (app/print/offre/[slug]/page.tsx).
+//
+// ?auto=1 → enregistre l'impression puis lance l'impression. La première est
+// l'original ; les suivantes portent « DUPLICATA » (décidé par le serveur).
+
+import { use, useEffect, useState } from "react";
+import { ctsVersChf } from "@/lib/caisse";
+
+type Vente = {
+  id: string;
+  numero: string;
+  test: boolean;
+  type: "vente" | "retour" | "echange" | "annulation";
+  vente_origine_id: string | null;
+  vendeur_prenom: string;
+  client_snapshot: { nom?: string | null; prenom?: string | null; societe?: string | null; numero_client?: string | null } | null;
+  sous_total_cts: number;
+  rabais_panier_cts: number;
+  rabais_panier_pct: number | null;
+  arrondi_cts: number;
+  total_cts: number;
+  tva_taux: number;
+  tva_cts: number;
+  payee_at: string;
+};
+
+type Ligne = {
+  position: number;
+  titre: string;
+  variante_titre: string | null;
+  sku: string | null;
+  qty: number;
+  prix_unitaire_cts: number;
+  compare_at_cts: number | null;
+  rabais_ligne_cts: number;
+  total_ligne_cts: number;
+  origine_vente_id: string | null;
+  motif_retour: string | null;
+};
+
+type Paiement = { moyen: "cash" | "carte"; sens: "encaissement" | "remboursement"; montant_cts: number; recu_cts: number | null; rendu_cts: number | null; simule: boolean };
+
+const TITRES: Record<Vente["type"], string> = {
+  vente: "",
+  retour: "RETOUR",
+  echange: "ÉCHANGE",
+  annulation: "ANNULATION",
+};
+
+export default function TicketPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const [donnees, setDonnees] = useState<{ vente: Vente; lignes: Ligne[]; paiements: Paiement[]; impressions: number } | null>(null);
+  const [origine, setOrigine] = useState<string | null>(null);
+  const [duplicata, setDuplicata] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    let annule = false;
+    (async () => {
+      const res = await fetch(`/api/caisse/ventes/${id}`, { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) return setErreur(json.error || "Ticket introuvable");
+      if (annule) return;
+      setDonnees(json);
+      setDuplicata((json.impressions ?? 0) > 0);
+      if (json.vente.vente_origine_id) {
+        const r = await fetch(`/api/caisse/ventes/${json.vente.vente_origine_id}`);
+        const o = await r.json();
+        if (r.ok && !annule) setOrigine(o.vente.numero);
+      }
+    })();
+    return () => { annule = true; };
+  }, [id]);
+
+  async function imprimer() {
+    try {
+      const res = await fetch(`/api/caisse/ventes/${id}/impression`, { method: "POST" });
+      const json = await res.json();
+      if (res.ok) setDuplicata(Boolean(json.duplicata));
+    } catch { /* l'impression reste possible */ }
+    window.setTimeout(() => window.print(), 300);
+  }
+
+  useEffect(() => {
+    if (!donnees) return;
+    if (new URLSearchParams(window.location.search).get("auto") === "1") void imprimer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [donnees]);
+
+  if (erreur) return <div style={{ padding: 20, background: "#fff", color: "#000" }}>{erreur}</div>;
+  if (!donnees) return <div style={{ padding: 20, background: "#fff", color: "#000" }}>Chargement…</div>;
+
+  const { vente, lignes, paiements } = donnees;
+  const date = new Date(vente.payee_at);
+  const client = vente.client_snapshot;
+  const nomClient = client ? [client.societe, [client.prenom, client.nom].filter(Boolean).join(" ")].filter(Boolean).join(" — ") : "";
+
+  return (
+    <div className="ticket-page">
+      <style>{`
+        @page { size: 80mm auto; margin: 2mm 3mm; }
+        html, body { background: #fff !important; color: #000 !important; }
+        .ticket-page { background: #fff; color: #000; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 8px 0; }
+        .ticket { width: 72mm; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; line-height: 1.35; }
+        .t-centre { text-align: center; }
+        .t-logo { max-width: 46mm; max-height: 18mm; display: block; margin: 0 auto 4px; }
+        .t-sep { border-top: 1px dashed #000; margin: 5px 0; }
+        .t-ligne { display: flex; justify-content: space-between; gap: 6px; }
+        .t-ligne > span:last-child { white-space: nowrap; }
+        .t-fort { font-weight: 700; }
+        .t-total { font-size: 16px; font-weight: 700; }
+        .t-petit { font-size: 10px; }
+        .t-bandeau { border: 2px solid #000; text-align: center; font-weight: 700; padding: 2px; margin: 4px 0; font-size: 13px; }
+        .t-actions { margin-top: 14px; display: flex; gap: 8px; }
+        .t-actions button { font-size: 14px; padding: 8px 14px; border-radius: 8px; border: 1px solid #333; background: #f3f3f3; cursor: pointer; }
+        @media print { .t-actions { display: none; } .ticket-page { padding: 0; min-height: 0; } }
+      `}</style>
+
+      <div className="ticket">
+        <img
+          className="t-logo"
+          src="https://cdn.shopify.com/s/files/1/0360/3251/2135/files/logo_JARDIN_CONFORT_shopify.jpg?v=1614107698"
+          alt="Jardin-Confort"
+        />
+        <div className="t-centre">
+          <div className="t-fort">Jardin-Confort SA</div>
+          <div>Route de Lavaux 425 · 1095 Lutry</div>
+          <div>+41 21 791 36 71 · www.jardin-confort.ch</div>
+          <div>TVA : CHE-100.142.327</div>
+        </div>
+
+        {vente.test && <div className="t-bandeau">SIMULATION — NON VALABLE</div>}
+        {duplicata && <div className="t-bandeau">DUPLICATA</div>}
+        {TITRES[vente.type] && <div className="t-bandeau">{TITRES[vente.type]}{origine ? ` de ${origine}` : ""}</div>}
+
+        <div className="t-sep" />
+        <div className="t-ligne"><span>Ticket</span><span className="t-fort">{vente.numero}</span></div>
+        <div className="t-ligne">
+          <span>{date.toLocaleDateString("fr-CH", { timeZone: "Europe/Zurich" })}</span>
+          <span>{date.toLocaleTimeString("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" })}</span>
+        </div>
+        <div className="t-ligne"><span>Vendeur</span><span>{vente.vendeur_prenom}</span></div>
+        {nomClient && <div className="t-ligne"><span>Client</span><span>{nomClient}</span></div>}
+        <div className="t-sep" />
+
+        {lignes.map((l) => (
+          <div key={l.position} style={{ marginBottom: 3 }}>
+            <div>{l.titre}{l.variante_titre ? ` / ${l.variante_titre}` : ""}</div>
+            <div className="t-ligne t-petit">
+              <span>{l.qty} × {ctsVersChf(l.prix_unitaire_cts)}{l.sku ? ` · ${l.sku}` : ""}</span>
+              <span className="t-fort" style={{ fontSize: 11.5 }}>{ctsVersChf(l.qty * l.prix_unitaire_cts)}</span>
+            </div>
+            {l.rabais_ligne_cts !== 0 && (
+              <div className="t-ligne t-petit"><span>  Rabais</span><span>{ctsVersChf(-l.rabais_ligne_cts)}</span></div>
+            )}
+            {l.qty < 0 && <div className="t-petit">  Retour{l.motif_retour ? ` — ${l.motif_retour}` : ""}</div>}
+          </div>
+        ))}
+
+        <div className="t-sep" />
+        <div className="t-ligne"><span>Sous-total</span><span>{ctsVersChf(vente.sous_total_cts)}</span></div>
+        {vente.rabais_panier_cts !== 0 && (
+          <div className="t-ligne">
+            <span>Rabais{vente.rabais_panier_pct ? ` ${vente.rabais_panier_pct} %` : ""}</span>
+            <span>{ctsVersChf(-vente.rabais_panier_cts)}</span>
+          </div>
+        )}
+        {vente.arrondi_cts !== 0 && <div className="t-ligne"><span>Arrondi</span><span>{ctsVersChf(vente.arrondi_cts)}</span></div>}
+        <div className="t-ligne t-total">
+          <span>{vente.total_cts < 0 ? "REMBOURSÉ CHF" : "TOTAL CHF"}</span>
+          <span>{ctsVersChf(vente.total_cts)}</span>
+        </div>
+        <div className="t-ligne t-petit">
+          <span>TVA {String(vente.tva_taux).replace(".", ",")} % incluse</span>
+          <span>{ctsVersChf(vente.tva_cts)}</span>
+        </div>
+
+        <div className="t-sep" />
+        {paiements.map((p, i) => (
+          <div key={i}>
+            <div className="t-ligne">
+              <span>
+                {p.sens === "remboursement" ? "Remboursé " : ""}
+                {p.moyen === "cash" ? "Cash" : "Carte / TWINT"}
+                {p.simule ? " (simulation)" : ""}
+              </span>
+              <span>{ctsVersChf(p.montant_cts)}</span>
+            </div>
+            {p.recu_cts !== null && p.recu_cts !== undefined && (
+              <>
+                <div className="t-ligne t-petit"><span>  Reçu</span><span>{ctsVersChf(p.recu_cts)}</span></div>
+                <div className="t-ligne t-petit"><span>  Rendu</span><span>{ctsVersChf(p.rendu_cts ?? 0)}</span></div>
+              </>
+            )}
+          </div>
+        ))}
+
+        <div className="t-sep" />
+        <div className="t-centre t-petit">Merci de votre visite !</div>
+      </div>
+
+      <div className="t-actions">
+        <button onClick={() => void imprimer()}>🖨 Imprimer{duplicata ? " (duplicata)" : ""}</button>
+        <button onClick={() => window.close()}>Fermer</button>
+      </div>
+    </div>
+  );
+}

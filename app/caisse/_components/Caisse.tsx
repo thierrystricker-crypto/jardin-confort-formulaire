@@ -1,0 +1,552 @@
+"use client";
+
+// Écran de la caisse boutique (C1, 29.11.2026) — orchestre :
+//   déverrouillage vendeur · recherche / scan · panier · encaissement ·
+//   tickets en attente · rappel d'un ticket pour retour / annulation ·
+//   écran de fin de vente et impression · verrouillage (bouton 🔒,
+//   5 minutes d'inactivité, après impression du ticket).
+// Le panier en cours est gardé sur le poste (localStorage) : un verrouillage
+// ne le perd jamais ; un autre vendeur se voit proposer de le reprendre ou de
+// le mettre en attente.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { calculerTotaux, ctsVersChf, type LigneCaisse } from "@/lib/caisse";
+import Deverrouillage, { type SessionCaissePublique, type VendeurPublic } from "./Deverrouillage";
+import Recherche, { type ModeAffichage } from "./Recherche";
+import PanierVue from "./PanierVue";
+import Encaissement, { type PaiementSaisi } from "./Encaissement";
+import {
+  CLE_DERNIER_TICKET,
+  PANIER_VIDE,
+  ajouterArticle,
+  ecrirePanierLocal,
+  lirePanierLocal,
+  CLE_RAPPEL,
+  nouvelleCle,
+  nouvelUuid,
+  recalculerLigne,
+  type ItemRecherche,
+  type Panier,
+} from "./panier";
+
+const INACTIVITE_MS = 5 * 60 * 1000;
+const CLE_MODE = "jc-caisse-mode";
+
+type EtatSession = {
+  vendeurs: VendeurPublic[];
+  initialisation: boolean;
+  serie: "TKT" | "TEST";
+  carte_simulee: boolean;
+};
+
+type FinVente = {
+  id: string;
+  numero: string;
+  total_cts: number;
+  rendu_cts: number | null;
+  stock_statut: string | null;
+};
+
+type TicketAttente = { id: string; libelle: string | null; vendeur_prenom: string | null; nb_articles: number | null; total_cts: number | null; created_at: string };
+
+type LigneTicket = {
+  position: number;
+  type: "shopify" | "libre";
+  shopify_variant_id: string | null;
+  product_id: string | null;
+  sku: string | null;
+  barcode: string | null;
+  titre: string;
+  variante_titre: string | null;
+  qty: number;
+  prix_unitaire_cts: number;
+  net_cts: number;
+  inventory_policy: "DENY" | "CONTINUE" | null;
+  deja_retourne_qty: number;
+  deja_retourne_cts: number;
+};
+
+export default function Caisse() {
+  const [etat, setEtat] = useState<EtatSession | null>(null);
+  const [session, setSession] = useState<SessionCaissePublique | null>(null);
+  const [chargement, setChargement] = useState(true);
+  const [panier, setPanierBrut] = useState<Panier>(PANIER_VIDE);
+  const [mode, setMode] = useState<ModeAffichage>("cartes");
+  const [surbrillance, setSurbrillance] = useState<string | null>(null);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [encaisser, setEncaisser] = useState(false);
+  const [idTicket, setIdTicket] = useState<string | null>(null);
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const [fin, setFin] = useState<FinVente | null>(null);
+  const [reprise, setReprise] = useState<Panier | null>(null);
+  const [attenteOuverte, setAttenteOuverte] = useState(false);
+  const [attentes, setAttentes] = useState<TicketAttente[]>([]);
+  const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
+  const [avis, setAvis] = useState<Record<string, string>>({});
+  const [info, setInfo] = useState("");
+  const derniereActivite = useRef(Date.now());
+
+  const totaux = useMemo(() => calculerTotaux(panier.lignes, panier.rabais), [panier]);
+
+  const setPanier = useCallback((p: Panier) => {
+    const complet = { ...p, maj_at: Date.now() };
+    setPanierBrut(complet);
+    ecrirePanierLocal(complet);
+    setIdTicket(null); // le panier a changé : le prochain encaissement est un nouveau ticket
+  }, []);
+
+  // ── Chargement ──
+  const chargerSession = useCallback(async () => {
+    const res = await fetch("/api/caisse/session", { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "Erreur");
+    setEtat({ vendeurs: json.vendeurs, initialisation: json.initialisation, serie: json.serie, carte_simulee: json.carte_simulee });
+    setSession(json.session);
+    return json.session as SessionCaissePublique | null;
+  }, []);
+
+  useEffect(() => {
+    setPanierBrut(lirePanierLocal());
+    try {
+      const m = window.localStorage.getItem(CLE_MODE) as ModeAffichage | null;
+      if (m === "cartes" || m === "liste" || m === "codebarres") setMode(m);
+    } catch { /* ignore */ }
+    chargerSession()
+      .then((s) => {
+        // Caisse déjà déverrouillée : un rappel demandé depuis « Derniers tickets » s'applique tout de suite.
+        if (s) void rappelEnAttente(s);
+      })
+      .catch((e) => setInfo((e as Error).message))
+      .finally(() => setChargement(false));
+  }, [chargerSession]);
+
+  const verrouiller = useCallback(async () => {
+    setSession(null);
+    setEncaisser(false);
+    try {
+      await fetch("/api/caisse/session", { method: "DELETE" });
+      await chargerSession();
+    } catch { /* ignore */ }
+  }, [chargerSession]);
+
+  // ── Inactivité : 5 minutes sans geste → verrouillage (le panier est gardé) ──
+  useEffect(() => {
+    if (!session) return;
+    const geste = () => { derniereActivite.current = Date.now(); };
+    window.addEventListener("pointerdown", geste);
+    window.addEventListener("keydown", geste);
+    const t = window.setInterval(() => {
+      if (Date.now() - derniereActivite.current > INACTIVITE_MS && !envoi) void verrouiller();
+    }, 15000);
+    return () => {
+      window.removeEventListener("pointerdown", geste);
+      window.removeEventListener("keydown", geste);
+      window.clearInterval(t);
+    };
+  }, [session, envoi, verrouiller]);
+
+  // ── F9 : réimprimer le dernier ticket du poste ──
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "F9") {
+        e.preventDefault();
+        reimprimerDernier();
+      }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+
+  function reimprimerDernier() {
+    let id: string | null = null;
+    try { id = window.localStorage.getItem(CLE_DERNIER_TICKET); } catch { /* ignore */ }
+    if (!id) {
+      setInfo("Aucun ticket récent sur ce poste.");
+      return;
+    }
+    window.open(`/caisse/ticket/${id}?auto=1`, "_blank");
+  }
+
+  // ── Déverrouillage ──
+  async function onDeverrouille(s: SessionCaissePublique) {
+    derniereActivite.current = Date.now();
+    setSession(s);
+    const local = lirePanierLocal();
+    if (local.lignes.length && local.vendeur_id && local.vendeur_id !== s.vendeur_id) {
+      setReprise(local);
+    } else {
+      setPanier({ ...local, vendeur_id: s.vendeur_id });
+    }
+    await rappelEnAttente(s);
+  }
+
+  // Rappel d'un ticket demandé depuis la page « Derniers tickets ».
+  async function rappelEnAttente(s: SessionCaissePublique) {
+    let id: string | null = null;
+    try {
+      id = window.localStorage.getItem(CLE_RAPPEL);
+      window.localStorage.removeItem(CLE_RAPPEL);
+    } catch { /* ignore */ }
+    if (!id) return;
+    if (lirePanierLocal().lignes.length) {
+      setInfo("Panier en cours : mets-le en attente avant de rappeler un ticket.");
+      return;
+    }
+    await rappelerTicket(id, s.vendeur_id);
+  }
+
+  async function rappelerTicket(id: string, vendeurId: number) {
+    const res = await fetch(`/api/caisse/ventes/${id}`);
+    const json = await res.json();
+    if (!res.ok) return setInfo(json.error || "Ticket introuvable");
+    const lignes: LigneCaisse[] = [];
+    for (const l of json.lignes as LigneTicket[]) {
+      const reste = l.qty - l.deja_retourne_qty;
+      if (l.qty <= 0 || reste <= 0) continue;
+      const base: LigneCaisse = {
+        cle: nouvelleCle(),
+        type: l.type,
+        shopify_variant_id: l.shopify_variant_id,
+        product_id: l.product_id,
+        sku: l.sku,
+        barcode: l.barcode,
+        titre: l.titre,
+        variante_titre: l.variante_titre,
+        qty: -reste,
+        prix_unitaire_cts: l.prix_unitaire_cts,
+        rabais_ligne_cts: 0,
+        rabais_ligne_pct: null,
+        inventory_policy: l.inventory_policy,
+        origine_vente_id: id,
+        origine_position: l.position,
+        origine_numero: json.vente.numero,
+        origine_qty: l.qty,
+        origine_net_cts: l.net_cts,
+        origine_deja_qty: l.deja_retourne_qty,
+        origine_deja_cts: l.deja_retourne_cts,
+      };
+      lignes.push(recalculerLigne(base));
+    }
+    if (!lignes.length) return setInfo(`Le ticket ${json.vente.numero} a déjà été entièrement retourné.`);
+    const client = json.vente.client_id
+      ? { id: json.vente.client_id as number, libelle: [json.vente.client_snapshot?.societe, [json.vente.client_snapshot?.prenom, json.vente.client_snapshot?.nom].filter(Boolean).join(" ")].filter(Boolean).join(" — ") || "Client" }
+      : null;
+    setPanier({ ...PANIER_VIDE, vendeur_id: vendeurId, lignes, client, annulation_de: { id, numero: json.vente.numero } });
+    setInfo(`Ticket ${json.vente.numero} rappelé en retour : ajuste les lignes puis rembourse.`);
+  }
+
+  // ── Panier ──
+  function ajouter(item: ItemRecherche) {
+    const { lignes, cle } = ajouterArticle(panier.lignes, item);
+    setPanier({ ...panier, vendeur_id: panier.vendeur_id ?? session?.vendeur_id ?? null, lignes });
+    setSurbrillance(cle);
+    window.setTimeout(() => setSurbrillance((c) => (c === cle ? null : c)), 1500);
+  }
+
+  function vider() {
+    if (!window.confirm("Vider le panier ?")) return;
+    setPanier({ ...PANIER_VIDE, vendeur_id: session?.vendeur_id ?? null });
+    setAvis({});
+  }
+
+  // ── Encaissement ──
+  function ouvrirEncaissement() {
+    setErreur("");
+    if (!idTicket) setIdTicket(nouvelUuid());
+    setEncaisser(true);
+  }
+
+  async function valider(paiements: PaiementSaisi[]) {
+    const id = idTicket ?? nouvelUuid();
+    setIdTicket(id);
+    setEnvoi(true);
+    setErreur("");
+    try {
+      const annulation =
+        Boolean(panier.annulation_de) &&
+        panier.lignes.length > 0 &&
+        panier.lignes.every((l) => l.qty < 0 && l.origine_vente_id === panier.annulation_de?.id);
+      const res = await fetch("/api/caisse/ventes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          client_id: panier.client?.id ?? null,
+          rabais_panier: panier.rabais,
+          total_attendu_cts: totaux.total_cts,
+          annulation,
+          lignes: panier.lignes,
+          paiements,
+        }),
+      });
+      const json = await res.json();
+      if (res.status === 401) {
+        setErreur(json.error);
+        await verrouiller();
+        return;
+      }
+      if (!res.ok) {
+        setErreur(json.error || "Erreur d'enregistrement");
+        return;
+      }
+      const cash = paiements.find((p) => p.moyen === "cash" && p.recu_cts);
+      try { window.localStorage.setItem(CLE_DERNIER_TICKET, json.vente.id); } catch { /* ignore */ }
+      setFin({
+        id: json.vente.id,
+        numero: json.vente.numero,
+        total_cts: totaux.total_cts,
+        rendu_cts: cash?.recu_cts ? cash.recu_cts - cash.montant_cts : null,
+        stock_statut: json.stock?.stock_statut ?? json.vente.stock_statut ?? null,
+      });
+      setEncaisser(false);
+      setPanier({ ...PANIER_VIDE, vendeur_id: session?.vendeur_id ?? null });
+      setAvis({});
+    } catch {
+      setErreur("Connexion impossible : le ticket n'est peut-être pas enregistré. Réessaie : aucun doublon possible.");
+    } finally {
+      setEnvoi(false);
+    }
+  }
+
+  function imprimerEtVerrouiller() {
+    if (!fin) return;
+    window.open(`/caisse/ticket/${fin.id}?auto=1`, "_blank"); // ouvert dans le geste : pas de bloqueur de fenêtres
+    setFin(null);
+    void verrouiller();
+  }
+
+  // ── Tickets en attente ──
+  async function chargerAttentes() {
+    const res = await fetch("/api/caisse/attente", { cache: "no-store" });
+    const json = await res.json();
+    if (res.ok) setAttentes(json.tickets ?? []);
+  }
+
+  useEffect(() => {
+    if (session) void chargerAttentes();
+  }, [session]);
+
+  async function mettreEnAttente(libelle: string) {
+    const res = await fetch("/api/caisse/attente", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        libelle,
+        client_id: panier.client?.id ?? null,
+        panier: { lignes: panier.lignes, rabais: panier.rabais, client: panier.client, annulation_de: panier.annulation_de },
+        nb_articles: totaux.nb_articles,
+        total_cts: totaux.total_cts,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) return setInfo(json.error || "Erreur");
+    setPanier({ ...PANIER_VIDE, vendeur_id: session?.vendeur_id ?? null });
+    setAvis({});
+    setLibelleAttente(null);
+    setInfo("Ticket mis en attente.");
+    void chargerAttentes();
+  }
+
+  async function reprendreAttente(id: string) {
+    if (panier.lignes.length) return setInfo("Le panier n'est pas vide : mets-le d'abord en attente.");
+    const res = await fetch(`/api/caisse/attente/${id}`);
+    const json = await res.json();
+    if (!res.ok) return setInfo(json.error || "Erreur");
+    const p = json.ticket.panier as Pick<Panier, "lignes" | "rabais" | "client" | "annulation_de">;
+
+    // Prix gardés tels qu'annoncés ; stock relu en direct ; changement de prix signalé.
+    const nouveauxAvis: Record<string, string> = {};
+    let lignes = p.lignes;
+    const ids = lignes.filter((l) => l.type === "shopify" && l.shopify_variant_id).map((l) => l.shopify_variant_id as string);
+    if (ids.length) {
+      try {
+        const r = await fetch("/api/caisse/articles/etat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ variantIds: ids }),
+        });
+        const e = await r.json();
+        if (r.ok) {
+          lignes = lignes.map((l) => {
+            const a = l.shopify_variant_id ? e.articles?.[l.shopify_variant_id] : null;
+            if (!a) return l;
+            if (a.prix_cts !== null && a.prix_cts !== l.prix_unitaire_cts && l.qty > 0)
+              nouveauxAvis[l.cle] = `Prix changé depuis la mise en attente : ${ctsVersChf(a.prix_cts)} aujourd'hui`;
+            if (!a.actif) nouveauxAvis[l.cle] = "Fiche Shopify plus active";
+            return { ...l, stock_au_moment: a.stock, inventory_policy: a.inventory_policy ?? l.inventory_policy };
+          });
+        }
+      } catch { /* stock non relu : on garde celui du panier */ }
+    }
+    await fetch(`/api/caisse/attente/${id}`, { method: "DELETE" });
+    setPanier({ ...PANIER_VIDE, ...p, lignes, vendeur_id: session?.vendeur_id ?? null });
+    setAvis(nouveauxAvis);
+    setAttenteOuverte(false);
+    void chargerAttentes();
+  }
+
+  // ── Rendu ──
+  if (chargement) return <div className="min-h-screen bg-[#1f2125] text-white p-8">Chargement de la caisse…</div>;
+  if (!etat) return <div className="min-h-screen bg-[#1f2125] text-white p-8">{info || "Caisse indisponible."}</div>;
+  if (!session)
+    return <Deverrouillage vendeurs={etat.vendeurs} initialisation={etat.initialisation} onDeverrouille={(s) => void onDeverrouille(s)} />;
+
+  return (
+    <div className="h-screen bg-[#1f2125] text-white flex flex-col p-3 gap-3 overflow-hidden">
+      <header className="flex items-center gap-3 text-sm">
+        <span className="text-lg font-semibold">🧾 Caisse</span>
+        {etat.serie === "TEST" && (
+          <span className="px-2 py-0.5 rounded bg-[#E67E22] text-black font-bold">SÉRIE TEST — tickets TKT-TEST, non valables</span>
+        )}
+        <span className="ml-auto">Vendeur : <span className="font-semibold">{session.prenom}</span></span>
+        <button onClick={() => { void chargerAttentes(); setAttenteOuverte(true); }} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">
+          ⏸ En attente ({attentes.length})
+        </button>
+        <button onClick={reimprimerDernier} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]" title="Réimprimer le dernier ticket (F9)">
+          🖨 Dernier ticket (F9)
+        </button>
+        <a href="/caisse/tickets" className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">Derniers tickets</a>
+        {session.admin && <a href="/caisse/vendeurs" className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">Vendeurs</a>}
+        <button onClick={() => void verrouiller()} className="px-3 py-1.5 rounded-lg bg-[#c0392b] font-semibold">🔒 Verrouiller</button>
+      </header>
+
+      {info && (
+        <div className="text-sm rounded-lg bg-[#2a2d31] px-3 py-2 flex justify-between">
+          <span>{info}</span>
+          <button onClick={() => setInfo("")}>✕</button>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 grid grid-cols-[1fr_440px] gap-3">
+        <Recherche
+          mode={mode}
+          onMode={(m) => { setMode(m); try { window.localStorage.setItem(CLE_MODE, m); } catch { /* ignore */ } }}
+          onAjouter={ajouter}
+          focusSignal={focusSignal}
+        />
+        <PanierVue
+          panier={panier}
+          totaux={totaux}
+          surbrillance={surbrillance}
+          avis={avis}
+          onChange={setPanier}
+          onPayer={ouvrirEncaissement}
+          onAttente={() => setLibelleAttente("")}
+          onVider={vider}
+        />
+      </div>
+
+      {encaisser && (
+        <Encaissement
+          totalCts={totaux.total_cts}
+          carteDisponible={etat.carte_simulee}
+          envoi={envoi}
+          erreur={erreur}
+          onValider={(p) => void valider(p)}
+          onFermer={() => { setEncaisser(false); setFocusSignal((n) => n + 1); }}
+        />
+      )}
+
+      {fin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#2a2d31] rounded-2xl p-6 flex flex-col gap-4 text-center">
+            <div className="text-[#7fd18b] text-xl font-semibold">✓ Ticket {fin.numero} enregistré</div>
+            {fin.rendu_cts !== null && (
+              <div>
+                <div className="opacity-70">Rendu au client</div>
+                <div className="text-5xl font-bold">CHF {ctsVersChf(fin.rendu_cts)}</div>
+              </div>
+            )}
+            {fin.total_cts < 0 && <div className="text-3xl font-bold text-[#ff6b6b]">Remboursé CHF {ctsVersChf(-fin.total_cts)}</div>}
+            {(fin.stock_statut === "erreur" || fin.stock_statut === "partiel") && (
+              <div className="text-sm text-[#f4c27a]">⚠ Sortie de stock Shopify incomplète — à relancer depuis « Derniers tickets ».</div>
+            )}
+            <button onClick={imprimerEtVerrouiller} className="h-16 rounded-xl bg-[#2B8AD1] text-xl font-bold">🖨 Imprimer le ticket</button>
+            <button onClick={() => { setFin(null); setFocusSignal((n) => n + 1); }} className="h-12 rounded-xl bg-[#1f2125]">
+              Nouvelle vente sans imprimer
+            </button>
+          </div>
+        </div>
+      )}
+
+      {reprise && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#2a2d31] rounded-2xl p-6 flex flex-col gap-3">
+            <div className="text-lg font-semibold">Un ticket est en cours sur ce poste</div>
+            <div className="opacity-80">{reprise.lignes.length} ligne(s), commencé par un autre vendeur. Le reprendre ?</div>
+            <button
+              onClick={() => { setPanier({ ...reprise, vendeur_id: session.vendeur_id }); setReprise(null); }}
+              className="h-12 rounded-xl bg-[#2B8AD1] font-semibold"
+            >
+              Reprendre le ticket en cours
+            </button>
+            <button
+              onClick={async () => {
+                setPanierBrut(reprise);
+                setReprise(null);
+                setLibelleAttente("");
+              }}
+              className="h-12 rounded-xl bg-[#1f2125]"
+            >
+              Le mettre en attente
+            </button>
+          </div>
+        </div>
+      )}
+
+      {libelleAttente !== null && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setLibelleAttente(null)}>
+          <div className="w-full max-w-md bg-[#2a2d31] rounded-2xl p-5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
+            <div className="text-lg font-semibold">Mettre le ticket en attente</div>
+            <div className="text-sm opacity-70">Aucun stock n&apos;est réservé. Supprimé automatiquement après 7 jours.</div>
+            <input
+              autoFocus
+              value={libelleAttente}
+              onChange={(e) => setLibelleAttente(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void mettreEnAttente(libelleAttente)}
+              placeholder="Repère (ex. dame au chapeau bleu)"
+              className="h-11 rounded-lg bg-[#1f2125] border border-[#3a3d42] px-3 outline-none"
+            />
+            <button onClick={() => void mettreEnAttente(libelleAttente)} className="h-12 rounded-xl bg-[#2B8AD1] font-semibold">⏸ Mettre en attente</button>
+          </div>
+        </div>
+      )}
+
+      {attenteOuverte && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setAttenteOuverte(false)}>
+          <div className="w-full max-w-lg bg-[#2a2d31] rounded-2xl p-5 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between">
+              <div className="text-lg font-semibold">Tickets en attente</div>
+              <button onClick={() => setAttenteOuverte(false)}>✕</button>
+            </div>
+            {attentes.length === 0 && <div className="opacity-70">Aucun ticket en attente.</div>}
+            {attentes.map((t) => (
+              <div key={t.id} className="flex justify-between items-center rounded-lg bg-[#1f2125] px-3 py-2 gap-2">
+                <div className="text-sm">
+                  <div className="font-semibold">{t.libelle || "Sans repère"}</div>
+                  <div className="opacity-70">
+                    {t.vendeur_prenom} · {new Date(t.created_at).toLocaleString("fr-CH", { dateStyle: "short", timeStyle: "short" })} · {t.nb_articles ?? "?"} art. · CHF {ctsVersChf(t.total_cts ?? 0)}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => void reprendreAttente(t.id)} className="px-3 h-10 rounded-lg bg-[#2B8AD1] font-semibold">Reprendre</button>
+                  <button
+                    onClick={async () => {
+                      if (!window.confirm("Supprimer ce ticket en attente ?")) return;
+                      await fetch(`/api/caisse/attente/${t.id}`, { method: "DELETE" });
+                      void chargerAttentes();
+                    }}
+                    className="px-3 h-10 rounded-lg bg-[#1f2125] text-[#ff8a8a]"
+                  >
+                    🗑
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

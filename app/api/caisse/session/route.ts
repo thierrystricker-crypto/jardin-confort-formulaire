@@ -1,7 +1,7 @@
 // app/api/caisse/session/route.ts
 // Déverrouillage de la caisse (C1, 29.11.2026).
 //
-// GET    → { vendeurs: [{ id, prenom, a_un_code, bloque_jusqua }], session, initialisation }
+// GET    → { vendeurs: [{ id, prenom, a_un_code, bloque_jusqua }], session, initialisation, serie, carte_simulee }
 //          session = vendeur actuellement déverrouillé (et prolonge son cookie), ou null.
 //          initialisation = true tant qu'AUCUN administrateur n'a de code : l'écran
 //          /caisse/vendeurs permet alors à l'admin de définir le sien.
@@ -15,10 +15,12 @@ import { supabaseAdmin } from "@/lib/supabase";
 import {
   BLOCAGE_MS,
   ESSAIS_MAX,
+  carteSimuleeAutorisee,
   codeValide,
   effacerSession,
   lireSession,
   poserSession,
+  serieCaisse,
   verifierCode,
 } from "@/lib/caisse-session";
 
@@ -61,6 +63,9 @@ export async function GET(request: NextRequest) {
     })),
     session: actuel ? { vendeur_id: actuel.id, prenom: actuel.prenom, admin: actuel.admin } : null,
     initialisation: !vendeurs.some((v) => v.admin && v.code_hash),
+    // Série TEST hors production (bandeau à l'écran) ; faux terminal carte autorisé ou non.
+    serie: serieCaisse(),
+    carte_simulee: carteSimuleeAutorisee(),
   });
 
   // Session valide → prolongée ; session d'un vendeur désactivé → effacée.

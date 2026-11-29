@@ -564,10 +564,152 @@ async function completerImagesVariantes(items: ResultItem[], idsSansImage: Set<s
   }
 }
 
+// ── Recherche EXACTE pour la caisse (?exact=<code>, 29.11.2026) ──
+// Un scan de code-barres ou un SKU tapé en entier doit rendre LA variante, pas
+// une liste filtrée par mots. Le Storefront ne cherche ni par EAN ni par SKU
+// exact : on interroge l'Admin, puis on filtre STRICTEMENT (sku === code ou
+// barcode === code) — Shopify rend aussi des correspondances partielles.
+// Règles (doc 04) :
+//   - un EAN n'a jamais de point : chiffres seuls, 8 ou 12 à 14 caractères ;
+//     tout le reste est un SKU (« 21038.1502 » est un SKU) ;
+//   - SKU entre guillemets dans la requête (espaces, points) ;
+//   - un même SKU peut vivre sur plusieurs produits (doublon DRAFT « GALAXUS ») :
+//     on ne garde que les fiches ACTIVE. DRAFT et ARCHIVED ne sont jamais
+//     proposés à la caisse (décision du 29.11.2026) ;
+//   - plusieurs variantes ACTIVE restantes : toutes renvoyées, la caisse fait
+//     choisir — jamais de choix silencieux.
+// Même forme de résultat que la recherche texte, plus `barcode`.
+type AdminExactResponse = {
+  data?: {
+    productVariants?: {
+      nodes?: Array<{
+        id: string;
+        title: string;
+        sku: string | null;
+        barcode: string | null;
+        price: string;
+        compareAtPrice: string | null;
+        inventoryPolicy?: "DENY" | "CONTINUE" | null;
+        metafield?: { value?: string | null } | null;
+        media?: { nodes?: Array<{ preview?: { image?: { url: string } | null } | null }> };
+        inventoryItem?: {
+          inventoryLevels?: { nodes?: Array<{ quantities?: Array<{ name: string; quantity: number }> }> };
+        } | null;
+        product: {
+          id: string;
+          title: string;
+          handle: string;
+          status: string;
+          vendor?: string | null;
+          onlineStoreUrl: string | null;
+          tags: string[];
+          featuredMedia?: { preview?: { image?: { url: string } | null } | null } | null;
+        };
+      }>;
+    };
+  };
+  errors?: unknown;
+};
+
+function estEan(code: string): boolean {
+  return /^(\d{8}|\d{12,14})$/.test(code);
+}
+
+async function rechercheExacte(code: string) {
+  const adminToken = await getAdminAccessToken();
+  const guillemets = code.replace(/\\/g, '').replace(/"/g, '');
+  const filtre = estEan(guillemets) ? `barcode:"${guillemets}" OR sku:"${guillemets}"` : `sku:"${guillemets}"`;
+  const graphqlQuery = `
+    query CaisseRechercheExacte($q: String!) {
+      productVariants(first: 20, query: $q) {
+        nodes {
+          id
+          title
+          sku
+          barcode
+          price
+          compareAtPrice
+          inventoryPolicy
+          metafield(namespace: "fournisseur", key: "delai_semaines") { value }
+          media(first: 1) { nodes { preview { image { url } } } }
+          inventoryItem {
+            inventoryLevels(first: 20) {
+              nodes { quantities(names: ["available"]) { name quantity } }
+            }
+          }
+          product {
+            id
+            title
+            handle
+            status
+            vendor
+            onlineStoreUrl
+            tags
+            featuredMedia { preview { image { url } } }
+          }
+        }
+      }
+    }
+  `;
+  const response = await fetch(`https://${SHOP}/admin/api/2026-04/graphql.json`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': adminToken },
+    body: JSON.stringify({ query: graphqlQuery, variables: { q: filtre } }),
+    cache: 'no-store',
+  });
+  const json = (await response.json()) as AdminExactResponse;
+  if (!response.ok || json.errors) throw new Error('Erreur Shopify Admin (recherche exacte)');
+
+  return (json.data?.productVariants?.nodes ?? [])
+    .filter((v) => v.product.status === 'ACTIVE' && ((v.sku ?? '').trim() === code || (v.barcode ?? '').trim() === code))
+    .map((v) => {
+      const variantNumericId = v.id.split('/').pop() || '';
+      const qty = (v.inventoryItem?.inventoryLevels?.nodes ?? []).reduce(
+        (somme, lvl) => somme + (lvl.quantities?.find((q) => q.name === 'available')?.quantity ?? 0),
+        0
+      );
+      const imageProduit = v.product.featuredMedia?.preview?.image?.url || '';
+      const titreVariante = v.title && v.title !== 'Default Title' ? v.title : '';
+      return {
+        id: v.id,
+        sku: v.sku ?? '',
+        barcode: v.barcode ?? '',
+        variant: titreVariante ? `${v.product.title} / ${titreVariante}` : v.product.title,
+        price: Number(v.price).toFixed(2),
+        compareAtPrice: v.compareAtPrice ? Number(v.compareAtPrice).toFixed(2) : null,
+        stock: v.inventoryItem ? qty : null,
+        inventoryPolicy: (v.inventoryPolicy === 'DENY' ? 'DENY' : 'CONTINUE') as "DENY" | "CONTINUE",
+        productUrl: v.product.onlineStoreUrl
+          ? `${v.product.onlineStoreUrl}?variant=${variantNumericId}`
+          : `https://${SHOP}/products/${v.product.handle}?variant=${variantNumericId}`,
+        variantImage: v.media?.nodes?.[0]?.preview?.image?.url || imageProduit,
+        image1: '',
+        image2: '',
+        image3: '',
+        delaiLivraison: getDelaiFromMetachamp(v.metafield?.value) ?? getDelaiFromTags(v.product.tags ?? []),
+        orderUnit: getOrderUnitFromTags(v.product.tags ?? []),
+        productHandle: v.product.handle,
+        productTitle: v.product.title,
+        productId: v.product.id,
+        variantTitle: titreVariante,
+        vendor: v.product.vendor ?? '',
+        productImage: imageProduit,
+      };
+    });
+}
+
 export async function GET(request: NextRequest) {
   try {
     if (!SHOP || !STOREFRONT_TOKEN)
       return NextResponse.json({ error: 'Variables Storefront manquantes dans Vercel.' }, { status: 500 });
+
+    // Caisse : scan / EAN / SKU exact → la variante directe (voir rechercheExacte).
+    const codeExact = request.nextUrl.searchParams.get('exact')?.trim() || '';
+    if (codeExact) {
+      if (!ADMIN_CLIENT_ID || !ADMIN_CLIENT_SECRET)
+        return NextResponse.json({ error: 'Variables Admin manquantes dans Vercel.' }, { status: 500 });
+      return NextResponse.json({ items: await rechercheExacte(codeExact), exact: true });
+    }
 
     const rawQuery = request.nextUrl.searchParams.get('q')?.trim() || '';
     if (!rawQuery) return NextResponse.json({ items: [] });

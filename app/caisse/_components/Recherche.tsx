@@ -1,0 +1,287 @@
+"use client";
+
+// Recherche d'articles de la caisse — RÉUTILISE /api/shopify-search :
+//   - Entrée (scan ou SKU / EAN tapé en entier) → ?exact= : la variante directe,
+//     ajoutée au panier ; plusieurs variantes → choix ; aucune → message ;
+//   - texte libre (cartes / liste) → ?q= puis regroupement PAR FICHE PRODUIT
+//     (lib/picker-groupes, le même que la vue étendue du formulaire), et un clic
+//     ouvre les variantes. Jamais une liste plate tronquée.
+// Mode « code-barres » : pas de recherche texte, le champ garde le focus et
+// chaque scan ajoute l'article.
+// Fiches DRAFT / ARCHIVED : jamais proposées (Storefront ne les voit pas, le
+// mode exact les écarte).
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { badgeStockPicker } from "@/lib/badge-stock-picker";
+import { enPromo, grouperParProduit, titreVariante, type Groupe } from "@/lib/picker-groupes";
+import { chfVersCts, ctsVersChf } from "@/lib/caisse";
+import type { ItemRecherche } from "./panier";
+
+export type ModeAffichage = "cartes" | "liste" | "codebarres";
+
+type Props = {
+  mode: ModeAffichage;
+  onMode: (m: ModeAffichage) => void;
+  onAjouter: (item: ItemRecherche) => void;
+  focusSignal: number; // incrémenté par le parent pour rendre le focus au champ
+};
+
+function prix(i: ItemRecherche): string {
+  return ctsVersChf(chfVersCts(i.price) ?? 0);
+}
+
+function BadgeStock({ item }: { item: ItemRecherche }) {
+  const b = badgeStockPicker(item.stock, item.inventoryPolicy);
+  return (
+    <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ background: b.couleur + "33", color: b.couleur }}>
+      {b.texte}
+    </span>
+  );
+}
+
+export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Props) {
+  const [saisie, setSaisie] = useState("");
+  const [items, setItems] = useState<ItemRecherche[]>([]);
+  const [charge, setCharge] = useState(false);
+  const [message, setMessage] = useState("");
+  const [choixExact, setChoixExact] = useState<ItemRecherche[] | null>(null);
+  const [ouvert, setOuvert] = useState<string | null>(null);
+  const [dernierScan, setDernierScan] = useState<string>("");
+  const champ = useRef<HTMLInputElement>(null);
+  const exactEnCours = useRef(false);
+
+  useEffect(() => {
+    champ.current?.focus();
+  }, [focusSignal, mode]);
+
+  // Recherche texte (cartes / liste), 300 ms après la dernière frappe.
+  useEffect(() => {
+    if (mode === "codebarres") return;
+    const q = saisie.trim();
+    if (q.length < 2) {
+      setItems([]);
+      setMessage("");
+      return;
+    }
+    const ctrl = new AbortController();
+    const t = window.setTimeout(async () => {
+      if (exactEnCours.current) return;
+      setCharge(true);
+      try {
+        const res = await fetch(`/api/shopify-search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Erreur de recherche");
+        setItems((json.items ?? []) as ItemRecherche[]);
+        setOuvert(null);
+        setMessage((json.items ?? []).length ? "" : `Aucun article pour « ${q} »`);
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") setMessage((e as Error).message);
+      } finally {
+        setCharge(false);
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [saisie, mode]);
+
+  async function rechercheExacte(code: string) {
+    exactEnCours.current = true;
+    setCharge(true);
+    setMessage("");
+    try {
+      const res = await fetch(`/api/shopify-search?exact=${encodeURIComponent(code)}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Erreur de recherche");
+      const trouves = (json.items ?? []) as ItemRecherche[];
+      if (trouves.length === 1) {
+        onAjouter(trouves[0]);
+        setDernierScan(`✓ ${trouves[0].variant}`);
+        setSaisie("");
+      } else if (trouves.length > 1) {
+        setChoixExact(trouves);
+      } else if (mode === "codebarres") {
+        setMessage(`Code « ${code} » introuvable`);
+        setSaisie("");
+      } else {
+        // Pas un code exact : la recherche texte prend le relais (déjà lancée).
+        setMessage(`Aucun article avec le code exact « ${code} » — résultats de la recherche :`);
+      }
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      exactEnCours.current = false;
+      setCharge(false);
+      champ.current?.focus();
+    }
+  }
+
+  const groupes = useMemo<Groupe<ItemRecherche>[]>(() => grouperParProduit(items), [items]);
+  const groupeOuvert = ouvert ? groupes.find((g) => g.key === ouvert) ?? null : null;
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex gap-2 items-center">
+        <input
+          ref={champ}
+          value={saisie}
+          onChange={(e) => setSaisie(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && saisie.trim()) {
+              e.preventDefault();
+              void rechercheExacte(saisie.trim());
+            }
+          }}
+          placeholder={mode === "codebarres" ? "Scanner un article…" : "Nom, SKU ou EAN — Entrée pour un code exact"}
+          autoComplete="off"
+          className="flex-1 h-12 rounded-xl bg-[#2a2d31] border border-[#3a3d42] px-4 text-lg outline-none focus:border-[#2B8AD1]"
+        />
+        {saisie && (
+          <button onClick={() => { setSaisie(""); setItems([]); setMessage(""); champ.current?.focus(); }} className="h-12 px-3 rounded-xl bg-[#2a2d31]">
+            ✕
+          </button>
+        )}
+      </div>
+
+      <div className="flex gap-1 mt-2 text-sm">
+        {([
+          ["cartes", "▦ Cartes"],
+          ["liste", "☰ Liste"],
+          ["codebarres", "║█ Code-barres"],
+        ] as [ModeAffichage, string][]).map(([m, l]) => (
+          <button
+            key={m}
+            onClick={() => onMode(m)}
+            className={`px-3 py-1.5 rounded-lg ${mode === m ? "bg-[#2B8AD1]" : "bg-[#2a2d31] hover:bg-[#33373c]"}`}
+          >
+            {l}
+          </button>
+        ))}
+        {charge && <span className="ml-2 self-center opacity-70">Recherche…</span>}
+      </div>
+
+      {message && <div className="mt-2 text-sm text-[#f4c27a]">{message}</div>}
+
+      {/* Plusieurs variantes pour un même code : on fait choisir. */}
+      {choixExact && (
+        <div className="mt-3 rounded-xl border border-[#E67E22] bg-[#2a2d31] p-3">
+          <div className="text-sm mb-2">Ce code correspond à plusieurs articles — choisis :</div>
+          <div className="flex flex-col gap-2">
+            {choixExact.map((it) => (
+              <button
+                key={it.id}
+                onClick={() => { onAjouter(it); setChoixExact(null); setSaisie(""); champ.current?.focus(); }}
+                className="text-left rounded-lg bg-[#1f2125] hover:bg-[#33373c] p-2 flex justify-between gap-2"
+              >
+                <span>{it.variant} <span className="opacity-60 text-xs">{it.sku}</span></span>
+                <span className="whitespace-nowrap">{prix(it)} <BadgeStock item={it} /></span>
+              </button>
+            ))}
+            <button onClick={() => setChoixExact(null)} className="text-sm opacity-70 underline self-start">Annuler</button>
+          </div>
+        </div>
+      )}
+
+      {mode === "codebarres" && (
+        <div className="mt-6 text-center opacity-80">
+          <div className="text-6xl">║█║▌║█</div>
+          <div className="mt-2">Le champ reste prêt : chaque scan ajoute l&apos;article au panier.</div>
+          {dernierScan && <div className="mt-3 text-[#7fd18b] font-semibold">{dernierScan}</div>}
+        </div>
+      )}
+
+      {mode !== "codebarres" && (
+        <div className="mt-3 flex-1 min-h-0 overflow-y-auto pr-1">
+          {groupeOuvert ? (
+            <div>
+              <button onClick={() => setOuvert(null)} className="mb-2 text-sm underline opacity-80">← Tous les produits</button>
+              <div className="font-semibold mb-2">{groupeOuvert.titre} <span className="opacity-60 text-sm">{groupeOuvert.marque}</span></div>
+              <div className={mode === "cartes" ? "grid grid-cols-2 xl:grid-cols-3 gap-2" : "flex flex-col gap-1"}>
+                {groupeOuvert.variantes.map((it) => (
+                  <TuileVariante key={it.id} item={it} compact={mode === "liste"} onAjouter={onAjouter} />
+                ))}
+              </div>
+            </div>
+          ) : mode === "cartes" ? (
+            <div className="grid grid-cols-2 xl:grid-cols-3 gap-2">
+              {groupes.map((g) => (
+                <button
+                  key={g.key}
+                  onClick={() => (g.variantes.length === 1 ? onAjouter(g.variantes[0]) : setOuvert(g.key))}
+                  className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1"
+                >
+                  <div className="h-28 bg-white rounded-lg flex items-center justify-center overflow-hidden">
+                    {g.image && <img src={g.image} alt="" className="max-h-28 object-contain" />}
+                  </div>
+                  <div className="text-sm font-semibold leading-tight line-clamp-2">{g.titre}</div>
+                  <div className="text-xs opacity-70">{g.marque}</div>
+                  <div className="flex justify-between items-center text-sm">
+                    <span>
+                      {g.prixMin === g.prixMax ? g.prixMin.toFixed(2) : `${g.prixMin.toFixed(2)} – ${g.prixMax.toFixed(2)}`}
+                      {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
+                    </span>
+                    <span className="text-xs opacity-80">
+                      {g.variantes.length > 1 ? `${g.variantes.length} var.` : ""} {g.nbConnus ? `· ${g.stockTotal} en stock` : ""}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {groupes.map((g) => (
+                <button
+                  key={g.key}
+                  onClick={() => (g.variantes.length === 1 ? onAjouter(g.variantes[0]) : setOuvert(g.key))}
+                  className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] px-3 py-2 flex justify-between gap-2"
+                >
+                  <span className="truncate">
+                    <span className="font-semibold">{g.titre}</span> <span className="opacity-60 text-xs">{g.marque}</span>
+                  </span>
+                  <span className="whitespace-nowrap text-sm">
+                    {g.variantes.length > 1 ? `${g.variantes.length} variantes ›` : g.prixMin.toFixed(2)}
+                    {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; compact: boolean; onAjouter: (i: ItemRecherche) => void }) {
+  const promo = enPromo(item);
+  const nom = titreVariante(item) || item.variant;
+  if (compact) {
+    return (
+      <button onClick={() => onAjouter(item)} className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] px-3 py-2 flex justify-between gap-2">
+        <span className="truncate">{nom} <span className="opacity-60 text-xs">{item.sku}</span></span>
+        <span className="whitespace-nowrap text-sm flex items-center gap-2">
+          {promo && <span className="line-through opacity-50 text-xs">{item.compareAtPrice}</span>}
+          {prix(item)} <BadgeStock item={item} />
+        </span>
+      </button>
+    );
+  }
+  return (
+    <button onClick={() => onAjouter(item)} className="text-left rounded-xl bg-[#2a2d31] hover:bg-[#33373c] p-2 flex flex-col gap-1">
+      <div className="h-24 bg-white rounded-lg flex items-center justify-center overflow-hidden">
+        {item.variantImage && <img src={item.variantImage} alt="" className="max-h-24 object-contain" />}
+      </div>
+      <div className="text-sm leading-tight line-clamp-2">{nom}</div>
+      <div className="text-xs opacity-60">{item.sku}</div>
+      <div className="flex justify-between items-center text-sm">
+        <span>
+          {promo && <span className="line-through opacity-50 text-xs mr-1">{item.compareAtPrice}</span>}
+          {prix(item)}
+          {promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
+        </span>
+        <BadgeStock item={item} />
+      </div>
+    </button>
+  );
+}
