@@ -4,8 +4,9 @@
 //   - total > 0 : cash (montant reçu → rendu) ou carte, en une ou plusieurs parts ;
 //   - total < 0 : remboursement cash ou carte ;
 //   - total = 0 (échange à prix égal) : simple validation.
-// La carte passe par l'interface TerminalCarte : en C1 un FAUX terminal
-// (« accepté / refusé »), remplacé par le relais local au chantier C2.
+// La carte passe par un terminal EXTERNE (mobile, ou fixe via CashFlow) : le
+// vendeur y saisit le montant puis confirme ici, comme avec ConnectPOS. Le relais
+// local (chantier C2) pilotera le terminal directement.
 // Le montant envoyé à la base est celui affiché ; elle le recalcule et refuse
 // tout écart (TOTAL_DIFFERENT).
 
@@ -18,14 +19,10 @@ export type PaiementSaisi = {
   sens: "encaissement" | "remboursement";
   montant_cts: number;
   recu_cts?: number | null;
+  appareil?: "mobile" | "fixe" | null;   // carte : terminal utilisé
+  reference?: string | null;             // carte : n° de transaction saisi (facultatif)
 };
 
-/** Interface du terminal de paiement : le faux d'aujourd'hui, le relais de C2 demain. */
-export type ResultatTerminal = { ok: true; ref: Record<string, unknown> } | { ok: false; message: string };
-export interface TerminalCarte {
-  payer(montantCts: number): Promise<ResultatTerminal>;
-  rembourser(montantCts: number): Promise<ResultatTerminal>;
-}
 
 type Props = {
   totalCts: number;
@@ -35,13 +32,14 @@ type Props = {
   onValider: (paiements: PaiementSaisi[]) => void;
   onFermer: () => void;
   onSuivi?: (s: SuiviPaiement) => void; // afficheur client : montant, reçu, rendu
+  serieTest: boolean;
 };
 
 // Paiement en plusieurs parts (cash + carte, deux cartes…) : chaque part est
 // saisie puis validée ; le ticket part à la base quand le reste tombe à zéro.
 // 🔴 Dès qu'une part CARTE est acceptée, l'argent est débité : la fenêtre ne se
 // ferme plus tant que l'encaissement n'est pas terminé (sinon : débit sans ticket).
-export default function Encaissement({ totalCts, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi }: Props) {
+export default function Encaissement({ totalCts, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, serieTest }: Props) {
   const remboursement = totalCts < 0;
   const montant = Math.abs(totalCts);
   const [parts, setParts] = useState<PaiementSaisi[]>([]);
@@ -49,7 +47,6 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
   const [montantPart, setMontantPart] = useState("");
   const [moyen, setMoyen] = useState<"cash" | "carte" | null>(totalCts === 0 ? "cash" : null);
   const [recu, setRecu] = useState("");
-  const [terminal, setTerminal] = useState<"attente" | "refuse" | null>(null);
 
   const deja = parts.reduce((s, p) => s + p.montant_cts, 0);
   const reste = montant - deja;
@@ -88,7 +85,6 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
     setMoyen(null);
     setRecu("");
     setMontantPart("");
-    setTerminal(null);
     if (montant - toutes.reduce((s, x) => s + x.montant_cts, 0) === 0) onValider(toutes);
   }
 
@@ -164,10 +160,10 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
             <button
               onClick={() => setMoyen("carte")}
               disabled={!carteDisponible || !partValide}
-              title={carteDisponible ? "" : "Terminal pas encore relié (chantier C2)"}
+              title="Paiement sur le terminal mobile ou fixe (CashFlow), confirmé ensuite ici"
               className="h-20 rounded-2xl bg-[#2B8AD1] text-xl font-bold disabled:opacity-40"
             >
-              💳 Carte / TWINT{partCts !== montant && partValide ? ` ${ctsVersChf(partCts)}` : ""}
+              💳 Paiement terminal{partCts !== montant && partValide ? ` ${ctsVersChf(partCts)}` : ""}
             </button>
           </div>
         )}
@@ -204,15 +200,15 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
         )}
 
         {moyen === "carte" && (
-          <FauxTerminal
+          <TerminalExterne
             montantCts={remboursement ? montant : partCts}
             remboursement={remboursement}
-            etat={terminal}
-            onEtat={setTerminal}
-            onAccepte={() =>
+            serieTest={serieTest}
+            onAnnule={() => setMoyen(null)}
+            onAccepte={(appareil, reference) =>
               remboursement
-                ? onValider([{ moyen: "carte", sens, montant_cts: montant }])
-                : ajouterPart({ moyen: "carte", sens, montant_cts: partCts })
+                ? onValider([{ moyen: "carte", sens, montant_cts: montant, appareil, reference: reference || null }])
+                : ajouterPart({ moyen: "carte", sens, montant_cts: partCts, appareil, reference: reference || null })
             }
           />
         )}
@@ -243,54 +239,79 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
             </button>
           </div>
         )}
-        {moyen === "carte" && terminal === null && (
-          <button onClick={() => setMoyen(null)} className="h-11 rounded-xl bg-[#1f2125]">← Moyen</button>
-        )}
       </div>
     </div>
   );
 }
 
-// ── Faux terminal (C1) ───────────────────────────────────────────────────────
-// Simule la réponse du terminal : le vendeur clique « Accepté » ou « Refusé ».
-// Les paiements enregistrés portent simule = true, et la série est TEST hors
-// production : aucun « vrai » ticket ne peut sortir de ce faux terminal.
-function FauxTerminal({
+// ── Terminal externe (production, comme avec ConnectPOS) ─────────────────────
+// La caisse ne pilote pas encore le terminal (relais local : chantier C2). Le
+// vendeur saisit le montant sur le terminal MOBILE, ou le tape dans CashFlow pour
+// lancer le terminal FIXE, fait payer le client, puis confirme ici. La
+// confirmation du vendeur est la seule preuve côté caisse : la clôture (C4)
+// rapprochera les totaux carte de la caisse et ceux du terminal.
+const CLE_APPAREIL = "jc-caisse-terminal";
+export type AppareilTerminal = "mobile" | "fixe";
+
+function TerminalExterne({
   montantCts,
   remboursement,
-  etat,
-  onEtat,
+  serieTest,
   onAccepte,
+  onAnnule,
 }: {
   montantCts: number;
   remboursement: boolean;
-  etat: "attente" | "refuse" | null;
-  onEtat: (e: "attente" | "refuse" | null) => void;
-  onAccepte: () => void;
+  serieTest: boolean;
+  onAccepte: (appareil: AppareilTerminal, reference: string) => void;
+  onAnnule: () => void;
 }) {
+  const [appareil, setAppareil] = useState<AppareilTerminal>(() => {
+    try { return window.localStorage.getItem(CLE_APPAREIL) === "fixe" ? "fixe" : "mobile"; } catch { return "mobile"; }
+  });
+  const [reference, setReference] = useState("");
+  const choisir = (a: AppareilTerminal) => {
+    setAppareil(a);
+    try { window.localStorage.setItem(CLE_APPAREIL, a); } catch { /* ignore */ }
+  };
+  const montant = `CHF ${ctsVersChf(montantCts)}`;
   return (
-    <div className="rounded-xl border border-dashed border-[#2B8AD1] p-4 flex flex-col gap-3 text-center">
-      <div className="text-xs uppercase tracking-wide text-[#7fb8e6]">Terminal simulé — aucun paiement réel</div>
-      {etat === null && (
-        <button onClick={() => onEtat("attente")} className="h-14 rounded-xl bg-[#2B8AD1] font-bold text-lg">
-          {remboursement ? "Rembourser" : "Envoyer"} CHF {ctsVersChf(montantCts)} au terminal
+    <div className="rounded-xl border border-[#2B8AD1] p-4 flex flex-col gap-3">
+      {serieTest && <div className="text-xs uppercase tracking-wide text-[#f4c27a] text-center">Série TEST — ticket non valable, aucun paiement réel enregistré</div>}
+      <div className="grid grid-cols-2 gap-2">
+        {(["mobile", "fixe"] as const).map((a) => (
+          <button
+            key={a}
+            onClick={() => choisir(a)}
+            className={`h-11 rounded-lg font-semibold ${appareil === a ? "bg-[#2B8AD1]" : "bg-[#1f2125]"}`}
+          >
+            {a === "mobile" ? "📱 Terminal mobile" : "🖥 Terminal fixe (CashFlow)"}
+          </button>
+        ))}
+      </div>
+      <div className="text-center text-lg">
+        {remboursement
+          ? <>Fais le <b>remboursement de {montant}</b> sur le terminal {appareil === "mobile" ? "mobile" : "fixe"}.</>
+          : appareil === "mobile"
+            ? <>Saisis <b>{montant}</b> sur le terminal mobile et fais payer le client.</>
+            : <>Tape <b>{montant}</b> dans CashFlow pour lancer le terminal fixe.</>}
+      </div>
+      <input
+        value={reference}
+        onChange={(e) => setReference(e.target.value)}
+        placeholder="N° de transaction du terminal (facultatif)"
+        name="f-caisse-terminal-ref"
+        autoComplete="new-password"
+        data-form-type="other"
+        maxLength={40}
+        className="h-11 rounded-lg bg-[#1f2125] border border-[#3a3d42] px-3 outline-none focus:border-[#2B8AD1]"
+      />
+      <div className="grid grid-cols-[1fr_auto] gap-2">
+        <button onClick={() => onAccepte(appareil, reference.trim())} className="h-14 rounded-xl bg-[#2C7E3F] font-bold text-lg">
+          ✅ {remboursement ? "Remboursement effectué" : "Paiement accepté"} sur le terminal
         </button>
-      )}
-      {etat === "attente" && (
-        <>
-          <div>Le client présente sa carte…</div>
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={onAccepte} className="h-12 rounded-xl bg-[#2C7E3F] font-semibold">✓ Accepté</button>
-            <button onClick={() => onEtat("refuse")} className="h-12 rounded-xl bg-[#c0392b] font-semibold">✕ Refusé</button>
-          </div>
-        </>
-      )}
-      {etat === "refuse" && (
-        <>
-          <div className="text-[#ff8a8a]">Paiement refusé par le terminal.</div>
-          <button onClick={() => onEtat(null)} className="h-11 rounded-xl bg-[#1f2125]">Réessayer</button>
-        </>
-      )}
+        <button onClick={onAnnule} className="h-14 px-4 rounded-xl bg-[#c0392b] font-semibold">✕ Refusé / annulé</button>
+      </div>
     </div>
   );
 }

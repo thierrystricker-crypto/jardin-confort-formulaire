@@ -15,7 +15,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
-import { carteSimuleeAutorisee, lireSession, poserSession, serieCaisse } from "@/lib/caisse-session";
+import { lireSession, poserSession, serieCaisse } from "@/lib/caisse-session";
 import {
   calculerTotaux,
   ligneVersRpc,
@@ -36,6 +36,8 @@ type PaiementEntrant = {
   montant_cts?: unknown;
   recu_cts?: unknown;
   carte_ref?: unknown;
+  appareil?: unknown;
+  reference?: unknown;
 };
 
 type ClientRow = {
@@ -72,7 +74,11 @@ export async function POST(request: NextRequest) {
     const rabais = (body.rabais_panier ?? { mode: "aucun" }) as RabaisPanier;
     const totaux = calculerTotaux(lignes, rabais);
 
-    // Paiements : liste blanche ; la carte de C1 est un faux terminal.
+    // Paiements : liste blanche. La carte passe par un terminal EXTERNE (mobile,
+    // ou fixe lancé par CashFlow), confirmé par le vendeur, comme avec ConnectPOS :
+    // en série TEST le paiement reste marqué « simulé » ; en production c'est un
+    // vrai paiement, que la clôture (C4) rapprochera des totaux du terminal.
+    const serie = serieCaisse();
     const paiements: Record<string, unknown>[] = [];
     for (const p of Array.isArray(body.paiements) ? (body.paiements as PaiementEntrant[]) : []) {
       const moyen = p.moyen === "cash" || p.moyen === "carte" ? p.moyen : null;
@@ -80,19 +86,21 @@ export async function POST(request: NextRequest) {
       const montant = entier(p.montant_cts);
       if (!moyen || !sens || montant === null || montant <= 0)
         return NextResponse.json({ error: "Paiement invalide" }, { status: 400 });
-      if (moyen === "carte" && !carteSimuleeAutorisee())
-        return NextResponse.json(
-          { error: "Paiement carte indisponible : le terminal n'est pas encore relié (chantier C2)" },
-          { status: 400 }
-        );
       const recu = moyen === "cash" && sens === "encaissement" ? entier(p.recu_cts) : null;
       paiements.push({
         moyen,
         sens,
         montant_cts: montant,
         recu_cts: recu,
-        simule: moyen === "carte",
-        carte_ref: moyen === "carte" ? { terminal: "simulation" } : null,
+        simule: moyen === "carte" && serie === "TEST",
+        carte_ref:
+          moyen === "carte"
+            ? {
+                terminal: serie === "TEST" ? "simulation" : "externe",
+                appareil: p.appareil === "fixe" ? "fixe" : p.appareil === "mobile" ? "mobile" : null,
+                reference: typeof p.reference === "string" && p.reference.trim() ? p.reference.trim().slice(0, 40) : null,
+              }
+            : null,
       });
     }
 
@@ -139,7 +147,7 @@ export async function POST(request: NextRequest) {
 
     const charge = {
       id,
-      serie: serieCaisse(),
+      serie,
       vendeur_id: session.vendeur_id,
       client_id: clientId,
       client_snapshot: clientSnapshot,

@@ -583,7 +583,8 @@ export default function Caisse() {
       {encaisser && (
         <Encaissement
           totalCts={totaux.total_cts}
-          carteDisponible={etat.carte_simulee}
+          carteDisponible={true}
+          serieTest={etat.serie === "TEST"}
           envoi={envoi}
           erreur={erreur}
           onValider={(p) => void valider(p)}
