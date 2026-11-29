@@ -66,7 +66,7 @@ function Accueil() {
     <div className="flex-1 flex flex-col items-center justify-center gap-6">
       <img src="/og-picto.png" alt="" className="w-40 h-40" />
       <div className="text-5xl font-semibold tracking-tight">Jardin-Confort</div>
-      <div className="text-2xl opacity-60">Mobilier de jardin depuis 1960 · Lutry</div>
+      <div className="text-2xl opacity-60 tracking-[0.2em]">MOBILIER D&apos;EXTÉRIEUR DEPUIS 1960</div>
     </div>
   );
 }
