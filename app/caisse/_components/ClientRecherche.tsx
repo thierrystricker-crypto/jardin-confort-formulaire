@@ -51,6 +51,7 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
   const [etat, setEtat] = useState<"vide" | "recherche" | "pret" | "erreur">("vide");
   const [erreur, setErreur] = useState("");
   const [fiche, setFiche] = useState<ClientTrouve | null>(null);
+  const [creation, setCreation] = useState(false);
   const champ = useRef<HTMLInputElement>(null);
   const sansMemoire = useChampSansMemoire();
 
@@ -59,11 +60,25 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
     const k = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (fiche) setFiche(null);
+      else if (creation) setCreation(false);
       else onFermer();
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [fiche, onFermer]);
+  }, [fiche, creation, onFermer]);
+
+  // La fiche créée dans l'annuaire (iframe) revient ici et devient le client du ticket.
+  useEffect(() => {
+    if (!creation) return;
+    const m = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      const d = e.data as { type?: string; client?: ClientTrouve };
+      if (d?.type !== "jc-client-cree" || !d.client?.id) return;
+      onChoisir({ id: d.client.id, libelle: libelleClient(d.client) });
+    };
+    window.addEventListener("message", m);
+    return () => window.removeEventListener("message", m);
+  }, [creation, onChoisir]);
 
   useEffect(() => {
     const terme = q.trim();
@@ -100,8 +115,12 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
       <style>{CSS_SANS_AUTOFILL}</style>
       <div className="w-full max-w-5xl h-[85vh] bg-[#2a2d31] text-white rounded-2xl p-4 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-between items-center gap-3">
-          <div className="text-lg font-semibold">{fiche ? `Fiche — ${libelleClient(fiche)}` : "Client du ticket"}</div>
+          <div className="text-lg font-semibold">{fiche ? `Fiche — ${libelleClient(fiche)}` : creation ? "Nouveau client" : "Client du ticket"}</div>
           <div className="flex gap-2">
+            {creation && <button onClick={() => setCreation(false)} className="px-4 h-10 rounded-lg bg-[#1f2125]">← Recherche</button>}
+            {!fiche && !creation && (
+              <button onClick={() => setCreation(true)} className="px-4 h-10 rounded-lg bg-[#2C7E3F] font-semibold">➕ Nouveau client</button>
+            )}
             {fiche && (
               <>
                 <button onClick={() => setFiche(null)} className="px-4 h-10 rounded-lg bg-[#1f2125]">← Résultats</button>
@@ -115,9 +134,18 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
           </div>
         </div>
 
-        {fiche ? (
+        {creation ? (
+          // Le formulaire « Nouveau client » de l'annuaire, tel quel (doublons, adresse
+          // Google, e-mail) : une seule façon de créer un client. À l'enregistrement,
+          // la fiche est choisie pour le ticket.
+          <iframe
+            src={`/dashboard/clients?nouveau=1&cadre=caisse${q.trim() ? `&nom=${encodeURIComponent(q.trim())}` : ""}`}
+            className="flex-1 w-full rounded-lg bg-white"
+            title="Nouveau client"
+          />
+        ) : fiche ? (
           // La fiche du dashboard, telle quelle : achats, offres, commandes, factures.
-          <iframe src={`/dashboard/clients/${fiche.id}`} className="flex-1 w-full rounded-lg bg-white" title="Fiche client" />
+          <iframe src={`/dashboard/clients/${fiche.id}?cadre=caisse`} className="flex-1 w-full rounded-lg bg-white" title="Fiche client" />
         ) : (
           <>
             <input
@@ -163,10 +191,15 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
                 );
               })}
             </div>
-            <div className="text-xs opacity-60">
-              Client absent ? Crée-le depuis{" "}
-              <a href="/dashboard/clients" target="_blank" className="underline">l&apos;annuaire clients</a>, puis cherche-le ici.
-            </div>
+            {etat === "pret" && res.length === 0 ? (
+              <button onClick={() => setCreation(true)} className="h-14 rounded-xl bg-[#2C7E3F] font-semibold text-lg">
+                ➕ Créer « {q.trim()} » comme nouveau client
+              </button>
+            ) : (
+              <button onClick={() => setCreation(true)} className="h-11 rounded-xl border border-[#2C7E3F] text-[#7fd18b] hover:bg-[#2C7E3F] hover:text-white font-semibold">
+                ➕ Client absent ? Créer un nouveau client
+              </button>
+            )}
           </>
         )}
       </div>
