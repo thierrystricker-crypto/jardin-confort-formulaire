@@ -122,7 +122,7 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
           <div className="flex flex-col gap-2">
             {!partage ? (
               <button onClick={() => setPartage(true)} className="text-sm underline opacity-80 self-start">
-                ➗ Payer en plusieurs fois (cash + carte, deux cartes…)
+                ➗ Payer avec plusieurs moyens de paiement (cash + carte, deux cartes…)
               </button>
             ) : (
               <div className="flex gap-2 items-center">
@@ -260,7 +260,7 @@ function FauxTerminal({
       <div className="text-xs uppercase tracking-wide text-[#7fb8e6]">Terminal simulé — aucun paiement réel</div>
       {etat === null && (
         <button onClick={() => onEtat("attente")} className="h-14 rounded-xl bg-[#2B8AD1] font-bold text-lg">
-          {remboursement ? "Rembourser" : "Envoyer"} {ctsVersChf(montantCts)} au terminal
+          {remboursement ? "Rembourser" : "Envoyer"} CHF {ctsVersChf(montantCts)} au terminal
         </button>
       )}
       {etat === "attente" && (

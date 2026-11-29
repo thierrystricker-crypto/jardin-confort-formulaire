@@ -453,7 +453,7 @@ export default function Caisse() {
           ⏸ En attente ({attentes.length})
         </button>
         <button onClick={() => setChoisirListe(true)} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]" title="Charger une liste d'achat préparée à l'avance">
-          🛒 Listes d&apos;achat
+          📂 Charger une liste d&apos;achat
         </button>
         <button onClick={reimprimerDernier} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]" title="Réimprimer le dernier ticket (F9)">
           🖨 Dernier ticket (F9)

@@ -38,6 +38,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
   const [edition, setEdition] = useState<string | null>(null);
   const [rabaisOuvert, setRabaisOuvert] = useState(false);
   const [volee, setVolee] = useState(false);
+  const [frais, setFrais] = useState(false);
   const [noteOuverte, setNoteOuverte] = useState(false);
   const blocages = blocagesEncaissement(panier.lignes);
   const ligneEditee = panier.lignes.find((l) => l.cle === edition) ?? null;
@@ -130,9 +131,14 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
       </div>
 
       {!fiche && (
-        <button onClick={() => setVolee(true)} className="text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] py-2">
-          ✎ Article à la volée
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={() => setFrais(true)} className="text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] py-2">
+            🛠 Frais de service
+          </button>
+          <button onClick={() => setVolee(true)} className="text-sm rounded-lg bg-[#1f2125] hover:bg-[#33373c] py-2">
+            ✎ Article à la volée
+          </button>
+        </div>
       )}
 
       <div className="border-t border-[#3a3d42] pt-2 text-sm flex flex-col gap-0.5">
@@ -170,7 +176,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
           title="Créer une liste d'achat avec ce panier (utilisable dans le formulaire d'offre)"
           className="h-12 rounded-xl bg-[#1f2125] hover:bg-[#33373c] disabled:opacity-40 text-sm"
         >
-          🛒 Liste d&apos;achat
+          💾 Créer liste d&apos;achat
         </button>
         <button
           onClick={onPayer}
@@ -204,6 +210,12 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
           note={panier.note}
           onValider={(n) => { onChange({ ...panier, note: n }); setNoteOuverte(false); }}
           onFermer={() => setNoteOuverte(false)}
+        />
+      )}
+      {frais && (
+        <FraisService
+          onAjouter={(l) => { onChange({ ...panier, lignes: [...panier.lignes, l] }); setFrais(false); }}
+          onFermer={() => setFrais(false)}
         />
       )}
       {volee && (
@@ -692,6 +704,82 @@ function ArticleVolee({ onAjouter, onFermer }: { onAjouter: (l: LigneCaisse) => 
       </button>
     </Modale>
   );
+}
+
+// ── Frais de service (montage, réparation, livraison…) ───────────────────────
+// Une ligne « à la volée » de plus, avec une désignation proposée : pas de
+// stock, pas de SKU. Modifiable ensuite comme toute ligne (prix, rabais, commentaire).
+const FRAIS_TYPES = ["Frais de montage", "Frais de réparation", "Frais de livraison", "Autre"] as const;
+
+function FraisService({ onAjouter, onFermer }: { onAjouter: (l: LigneCaisse) => void; onFermer: () => void }) {
+  const [type, setType] = useState<(typeof FRAIS_TYPES)[number] | null>(null);
+  const [precision, setPrecision] = useState("");
+  const [prix, setPrix] = useState("");
+  const cts = chfVersCts(prix);
+  const autre = type === "Autre";
+  const titre = autre ? precision.trim() : type ? `${type}${precision.trim() ? ` — ${precision.trim()}` : ""}` : "";
+  const valide = Boolean(type) && titre.length > 0 && cts !== null && cts > 0;
+  return (
+    <Modale titre="Frais de service" onFermer={onFermer}>
+      <div className="grid grid-cols-2 gap-2">
+        {FRAIS_TYPES.map((t) => (
+          <button
+            key={t}
+            onClick={() => setType(t)}
+            className={`h-12 rounded-xl font-semibold ${type === t ? "bg-[#2B8AD1]" : "bg-[#1f2125] hover:bg-[#33373c]"}`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      {type && (
+        <>
+          <input
+            autoFocus={autre}
+            value={precision}
+            onChange={(e) => setPrecision(e.target.value)}
+            placeholder={autre ? "Désignation des frais (obligatoire)" : "Précision facultative (ex. table + 6 chaises, Lutry…)"}
+            name="f-caisse-frais-precision"
+            autoComplete="new-password"
+            data-form-type="other"
+            className={champClasse}
+          />
+          <input
+            autoFocus={!autre}
+            value={prix}
+            onChange={(e) => setPrix(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && valide) onAjouter(ligneFrais());
+            }}
+            placeholder="Montant TTC, ex. 150.00"
+            inputMode="decimal"
+            name="f-caisse-frais-prix"
+            autoComplete="new-password"
+            data-form-type="other"
+            className={champClasse}
+          />
+          {titre && <div className="text-sm opacity-70">Sur le ticket : « {titre} »</div>}
+        </>
+      )}
+      <button disabled={!valide} onClick={() => onAjouter(ligneFrais())} className="h-12 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-40">
+        Ajouter au panier{cts && cts > 0 ? ` — CHF ${ctsVersChf(cts)}` : ""}
+      </button>
+    </Modale>
+  );
+
+  function ligneFrais(): LigneCaisse {
+    return {
+      cle: nouvelleCle(),
+      type: "libre",
+      titre,
+      qty: 1,
+      prix_unitaire_cts: cts ?? 0,
+      rabais_ligne_cts: 0,
+      rabais_ligne_pct: null,
+      motif_retour: null,
+      prix_zero_confirme: false,
+    };
+  }
 }
 
 // ── Client du ticket ─────────────────────────────────────────────────────────
