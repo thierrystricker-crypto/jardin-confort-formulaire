@@ -95,7 +95,10 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
       const json = await res.json();
       if (res.ok) setDuplicata(Boolean(json.duplicata));
     } catch { /* l'impression reste possible */ }
-    window.setTimeout(() => window.print(), 300);
+    // Attendre le logo et le QR du bon cadeau : imprimés avant chargement, ils
+    // sortiraient en blanc (3 s au plus, puis on imprime quand même).
+    await attendreImages(3000);
+    window.setTimeout(() => window.print(), 150);
   }
 
   useEffect(() => {
@@ -230,8 +233,38 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
             <div style={{ whiteSpace: "pre-wrap" }}>{vente.note}</div>
           </>
         )}
+        {/* ── Pied de page : conditions de vente (tous les tickets) ── */}
         <div className="t-sep" />
-        <div className="t-centre t-petit">Merci de votre visite !</div>
+        <div className="t-centre t-petit" style={{ lineHeight: 1.35 }}>
+          Conditions générales de vente : www.jardin-confort.ch/conditions
+          <br />
+          Marchandise reçue et contrôlée en parfait état. Les articles soldés ne sont ni repris ni échangés.
+          <br />
+          *Preuve de paiement valable uniquement avec la quittance de paiement annexe.
+          <br />
+          Merci beaucoup pour votre visite !
+        </div>
+
+        {/* ── Bon cadeau webshop : seulement sur une vente encaissée ── */}
+        {(vente.type === "vente" || vente.type === "echange") && vente.total_cts > 0 && (
+          <>
+            <div className="t-sep" style={{ borderTopStyle: "solid", marginTop: 8 }} />
+            <div className="t-centre" style={{ lineHeight: 1.35 }}>
+              <div className="t-fort" style={{ fontSize: 13 }}>BON CADEAU VALEUR CHF 10.–</div>
+              <div className="t-petit">
+                Valable dès 150.– d&apos;achat sur notre webshop. 1 utilisation par client.
+                Scannez le code QR ou entrez le code « 958895 » au checkout.
+                <br />
+                www.jardin-confort.ch
+              </div>
+              <img
+                src="https://cdn.shopify.com/s/files/1/0360/3251/2135/files/QR_CODE_PRMO_SHOPIFY_WEBSHOP_JARDIN_CONFORT_CODE_958895_b707cd48-e36c-4a74-8651-d3ad9bb7a3c6.png?v=1707481783"
+                alt="Bon cadeau — code 958895"
+                style={{ width: "32mm", height: "auto", display: "block", margin: "4px auto 0" }}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       <div className="t-actions">
@@ -240,4 +273,19 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
       </div>
     </div>
   );
+}
+
+/** Attend que toutes les images de la page soient chargées (ou en erreur), au plus `maxMs`. */
+function attendreImages(maxMs: number): Promise<void> {
+  const enCours = Array.from(document.images).filter((img) => !img.complete);
+  if (!enCours.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    let reste = enCours.length;
+    const fini = () => { if (--reste <= 0) resolve(); };
+    enCours.forEach((img) => {
+      img.addEventListener("load", fini, { once: true });
+      img.addEventListener("error", fini, { once: true });
+    });
+    window.setTimeout(resolve, maxMs);
+  });
 }
