@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ClientPanier } from "./panier";
+import { CSS_SANS_AUTOFILL, useChampSansMemoire } from "./champ";
 
 type ClientTrouve = {
   id: number;
@@ -50,6 +51,7 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
   const [erreur, setErreur] = useState("");
   const [fiche, setFiche] = useState<ClientTrouve | null>(null);
   const champ = useRef<HTMLInputElement>(null);
+  const sansMemoire = useChampSansMemoire();
 
   useEffect(() => {
     champ.current?.focus();
@@ -94,6 +96,7 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={onFermer}>
+      <style>{CSS_SANS_AUTOFILL}</style>
       <div className="w-full max-w-5xl h-[85vh] bg-[#2a2d31] text-white rounded-2xl p-4 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-between items-center gap-3">
           <div className="text-lg font-semibold">{fiche ? `Fiche — ${libelleClient(fiche)}` : "Client du ticket"}</div>
@@ -120,10 +123,7 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
               ref={champ}
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              name="f-caisse-recherche-client"
-              autoComplete="new-password"
-              data-form-type="other"
-              spellCheck={false}
+              {...sansMemoire}
               placeholder="Nom, prénom, société, e-mail, téléphone, NPA…"
               className="h-14 rounded-xl bg-[#1f2125] border border-[#3a3d42] px-4 text-lg outline-none focus:border-[#2B8AD1]"
             />

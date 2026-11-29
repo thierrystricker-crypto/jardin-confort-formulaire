@@ -16,6 +16,7 @@ import { badgeStockPicker } from "@/lib/badge-stock-picker";
 import { enPromo, grouperParProduit, titreVariante, type Groupe } from "@/lib/picker-groupes";
 import { chfVersCts, ctsVersChf } from "@/lib/caisse";
 import type { ItemRecherche } from "./panier";
+import { CSS_SANS_AUTOFILL, useChampSansMemoire } from "./champ";
 
 export type ModeAffichage = "cartes" | "liste" | "codebarres";
 
@@ -49,6 +50,7 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
   const [dernierScan, setDernierScan] = useState<string>("");
   const champ = useRef<HTMLInputElement>(null);
   const exactEnCours = useRef(false);
+  const sansMemoire = useChampSansMemoire();
 
   useEffect(() => {
     champ.current?.focus();
@@ -122,6 +124,7 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
 
   return (
     <div className="flex flex-col h-full min-h-0">
+      <style>{CSS_SANS_AUTOFILL}</style>
       <div className="flex gap-2 items-center">
         <input
           ref={champ}
@@ -134,10 +137,7 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
             }
           }}
           placeholder={mode === "codebarres" ? "Scanner un article…" : "Nom, SKU ou EAN — Entrée pour un code exact"}
-          name="f-caisse-recherche-article"
-          autoComplete="new-password"
-          data-form-type="other"
-          spellCheck={false}
+          {...sansMemoire}
           className="flex-1 h-12 rounded-xl bg-[#2a2d31] border border-[#3a3d42] px-4 text-lg outline-none focus:border-[#2B8AD1]"
         />
         {saisie && (
