@@ -73,7 +73,7 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
             <button
               key={l.cle}
               onClick={() => setEdition(l.cle)}
-              className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[3.25rem_1fr_auto] gap-x-2 items-start ${
+              className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[2.5rem_1fr_auto] gap-x-2 items-start ${
                 surbrillance === l.cle ? "border-[#2B8AD1]" : aConfirmer ? "border-[#E67E22]" : "border-transparent"
               } ${retour ? "bg-[#3a1d1d]" : "bg-[#1f2125]"} hover:brightness-125`}
             >
@@ -220,6 +220,12 @@ function Modale({ titre, onFermer, children }: { titre: string; onFermer: () => 
 const champClasse = "h-11 rounded-lg bg-[#1f2125] border border-[#3a3d42] px-3 outline-none focus:border-[#2B8AD1]";
 
 // ── Éditeur de ligne ─────────────────────────────────────────────────────────
+// Fiche de la ligne ouverte depuis le panier, en zones : en-tête (article et
+// MONTANT DE LA LIGNE en haut à droite), Prix (unitaire, prix barré, rabais),
+// Stock (quantité, politique, multiple), Quantité, Commentaire. Le retour est
+// une action rare : un lien discret en bas.
+// Garde-fou 0.– : un rabais qui ramène la ligne à 0.– (100 %) n'est appliqué
+// qu'après confirmation explicite « article offert ».
 function EditeurLigne({
   ligne,
   onChange,
@@ -233,12 +239,21 @@ function EditeurLigne({
 }) {
   const [modeRabais, setModeRabais] = useState<"pct" | "chf">(ligne.rabais_ligne_pct ? "pct" : "chf");
   const [saisieRabais, setSaisieRabais] = useState(
-    ligne.rabais_ligne_pct ? String(ligne.rabais_ligne_pct) : ligne.rabais_ligne_cts ? ctsVersChf(Math.abs(ligne.rabais_ligne_cts)).replace("'", "") : ""
+    ligne.rabais_ligne_pct ? String(ligne.rabais_ligne_pct) : ligne.rabais_ligne_cts ? ctsVersChf(Math.abs(ligne.rabais_ligne_cts)).replace(/'/g, "") : ""
   );
+  const [aConfirmerZero, setAConfirmerZero] = useState<LigneCaisse | null>(null);
   const retour = ligne.qty < 0;
   const deTicket = Boolean(ligne.origine_vente_id);
   const qteMax = deTicket ? (ligne.origine_qty ?? 0) - (ligne.origine_deja_qty ?? 0) : 999;
   const alertes = alertesLigne(ligne);
+  const total = totalLigne(ligne);
+  const solde = Boolean(ligne.compare_at_cts && ligne.compare_at_cts > ligne.prix_unitaire_cts);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onFermer();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onFermer]);
 
   // Vente par multiple (tag orderunitN) : une ligne VENDUE avance par pas de N
   // et reste un multiple de N. Les retours, eux, se rendent à la pièce.
@@ -249,125 +264,209 @@ function EditeurLigne({
     onChange(recalculerLigne({ ...ligne, qty: retour ? -abs : abs }));
   }
 
+  function proposer(l: LigneCaisse) {
+    // Ligne vendue ramenée à 0.– : on demande AVANT d'appliquer.
+    if (l.qty > 0 && totalLigne(l) === 0 && !l.prix_zero_confirme) setAConfirmerZero(l);
+    else onChange(l);
+  }
+
   function appliquerRabais() {
-    if (!saisieRabais.trim()) {
-      onChange({ ...ligne, rabais_ligne_cts: 0, rabais_ligne_pct: null });
-      return;
-    }
+    if (!saisieRabais.trim()) return onChange({ ...ligne, rabais_ligne_cts: 0, rabais_ligne_pct: null, prix_zero_confirme: false });
     if (modeRabais === "pct") {
       const pct = parseFloat(saisieRabais.replace(",", "."));
       if (!Number.isFinite(pct) || pct < 0 || pct > 100) return;
-      onChange({ ...ligne, rabais_ligne_pct: pct, rabais_ligne_cts: rabaisDepuisPct(ligne.qty, ligne.prix_unitaire_cts, pct) });
+      proposer({ ...ligne, rabais_ligne_pct: pct, rabais_ligne_cts: rabaisDepuisPct(ligne.qty, ligne.prix_unitaire_cts, pct) });
     } else {
       const cts = chfVersCts(saisieRabais);
       if (cts === null) return;
-      onChange({ ...ligne, rabais_ligne_pct: null, rabais_ligne_cts: rabaisDepuisChf(ligne.qty, ligne.prix_unitaire_cts, cts) });
+      proposer({ ...ligne, rabais_ligne_pct: null, rabais_ligne_cts: rabaisDepuisChf(ligne.qty, ligne.prix_unitaire_cts, cts) });
     }
   }
 
+  const stockConnu = typeof ligne.stock_au_moment === "number";
+  const enStock = stockConnu && (ligne.stock_au_moment as number) >= Math.abs(ligne.qty);
+
   return (
-    <Modale titre={ligne.titre + (ligne.variante_titre ? ` / ${ligne.variante_titre}` : "")} onFermer={onFermer}>
-      <div className="text-sm opacity-70">
-        {ligne.sku ?? "article à la volée"} · {ctsVersChf(ligne.prix_unitaire_cts)} / pce
-        {ligne.compare_at_cts && ligne.compare_at_cts > ligne.prix_unitaire_cts ? ` (au lieu de ${ctsVersChf(ligne.compare_at_cts)})` : ""}
-        {typeof ligne.stock_au_moment === "number" && ` · stock ${ligne.stock_au_moment}`}
-      </div>
-
-      <div className="flex items-center gap-3">
-        <span className="w-24">Quantité</span>
-        <button onClick={() => changerQte(-1)} className="w-12 h-12 rounded-xl bg-[#1f2125] text-2xl">−</button>
-        <span className={`text-2xl font-bold w-12 text-center ${retour ? "text-[#ff6b6b]" : ""}`}>{ligne.qty}</span>
-        <button onClick={() => changerQte(1)} className="w-12 h-12 rounded-xl bg-[#1f2125] text-2xl">+</button>
-        {deTicket && <span className="text-xs opacity-70">max {qteMax}</span>}
-      </div>
-      {pas > 1 && (
-        <div className="text-sm text-[#7fb8e6]">Cet article se vend par multiple de {pas} pièces dans la même couleur.</div>
-      )}
-
-      {!deTicket && (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <span className="w-24">Rabais</span>
-            <div className="flex rounded-lg overflow-hidden">
-              {(["pct", "chf"] as const).map((m) => (
-                <button key={m} onClick={() => setModeRabais(m)} className={`px-3 h-11 ${modeRabais === m ? "bg-[#2B8AD1]" : "bg-[#1f2125]"}`}>
-                  {m === "pct" ? "%" : "CHF"}
-                </button>
-              ))}
+    <div className="fixed inset-0 z-40 bg-black/60 flex items-center justify-center p-4" onClick={onFermer}>
+      <div className="w-full max-w-2xl bg-[#2a2d31] text-white rounded-2xl p-4 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
+        {/* En-tête : l'article à gauche, le montant de la ligne en haut à droite */}
+        <div className="flex justify-between items-start gap-4">
+          <div className="min-w-0">
+            <div className="text-lg font-semibold leading-tight">{ligne.titre}</div>
+            {ligne.variante_titre && <div className="text-[#7fb8e6]">{ligne.variante_titre}</div>}
+            <div className="text-xs opacity-60">
+              {ligne.sku ?? "article à la volée"}
+              {retour && (ligne.origine_numero ? ` · retour de ${ligne.origine_numero}` : " · retour sans ticket")}
             </div>
-            <input
-              value={saisieRabais}
-              onChange={(e) => setSaisieRabais(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && appliquerRabais()}
-              inputMode="decimal"
-              placeholder={modeRabais === "pct" ? "ex. 10" : "ex. 20.00"}
-              className={`${champClasse} w-28`}
-            />
-            <button onClick={appliquerRabais} className="h-11 px-3 rounded-lg bg-[#2B8AD1]">OK</button>
           </div>
-          {ligne.rabais_ligne_cts !== 0 && (
-            <div className="text-sm opacity-80">
-              Rabais appliqué : {ctsVersChf(Math.abs(ligne.rabais_ligne_cts))} → ligne à {ctsVersChf(totalLigne(ligne))}
+          <div className="text-right shrink-0">
+            <div className={`text-3xl font-bold tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>{ctsVersChf(total)}</div>
+            <div className="text-xs opacity-70 tabular-nums">
+              {ligne.qty} × {ctsVersChf(ligne.prix_unitaire_cts)}
+              {ligne.rabais_ligne_cts !== 0 && ` − ${ctsVersChf(Math.abs(ligne.rabais_ligne_cts))}`}
             </div>
-          )}
+          </div>
+          <button onClick={onFermer} className="text-xl px-1 -mt-1">✕</button>
         </div>
-      )}
 
+        <div className="grid grid-cols-2 gap-3">
+          {/* Zone PRIX */}
+          <div className="rounded-xl bg-[#1f2125] p-3 flex flex-col gap-2">
+            <div className="text-xs uppercase tracking-wide opacity-60">Prix</div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl font-semibold tabular-nums">{ctsVersChf(ligne.prix_unitaire_cts)}</span>
+              <span className="text-sm opacity-70">/ pce</span>
+              {solde && (
+                <>
+                  <span className="text-sm line-through opacity-50 tabular-nums">{ctsVersChf(ligne.compare_at_cts as number)}</span>
+                  <span className="text-xs font-semibold text-[#ff8a8a]">Soldé</span>
+                </>
+              )}
+            </div>
+            {!deTicket ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <div className="flex rounded-lg overflow-hidden shrink-0">
+                    {(["pct", "chf"] as const).map((m) => (
+                      <button key={m} onClick={() => setModeRabais(m)} className={`px-3 h-10 ${modeRabais === m ? "bg-[#2B8AD1]" : "bg-[#2a2d31]"}`}>
+                        {m === "pct" ? "%" : "CHF"}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={saisieRabais}
+                    onChange={(e) => setSaisieRabais(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && appliquerRabais()}
+                    inputMode="decimal"
+                    placeholder={modeRabais === "pct" ? "rabais %" : "rabais CHF"}
+                    name="f-caisse-rabais-ligne"
+                    autoComplete="new-password"
+                    data-form-type="other"
+                    className="h-10 w-full min-w-0 rounded-lg bg-[#2a2d31] border border-[#3a3d42] px-3 outline-none focus:border-[#2B8AD1]"
+                  />
+                  <button onClick={appliquerRabais} className="h-10 px-3 rounded-lg bg-[#2B8AD1] shrink-0">OK</button>
+                </div>
+                <div className="text-sm opacity-80 h-5">
+                  {ligne.rabais_ligne_cts !== 0 &&
+                    `Rabais ${ligne.rabais_ligne_pct ? `${ligne.rabais_ligne_pct} % ` : ""}: ${ctsVersChf(Math.abs(ligne.rabais_ligne_cts))}`}
+                </div>
+              </>
+            ) : (
+              <div className="text-sm opacity-80">Remboursé au prix payé sur le ticket d&apos;origine.</div>
+            )}
+          </div>
 
-      {retour && !deTicket && (
-        <div className="flex flex-col gap-1">
-          <span className="text-sm">Motif du retour sans ticket (obligatoire)</span>
-          <input
-            value={ligne.motif_retour ?? ""}
-            onChange={(e) => onChange({ ...ligne, motif_retour: e.target.value })}
-            placeholder="ex. défaut, échange de couleur…"
-            className={champClasse}
-          />
+          {/* Zone STOCK */}
+          <div className="rounded-xl bg-[#1f2125] p-3 flex flex-col gap-1">
+            <div className="text-xs uppercase tracking-wide opacity-60">Stock</div>
+            {ligne.type === "libre" ? (
+              <div className="opacity-70">Article à la volée — hors stock Shopify</div>
+            ) : retour ? (
+              <div className="opacity-80">Retour : ira dans « Stock à remettre » (jamais remis automatiquement dans Shopify).</div>
+            ) : (
+              <>
+                <div className="flex items-baseline gap-2">
+                  <span className={`text-xl font-semibold tabular-nums ${!stockConnu ? "opacity-60" : enStock ? "text-[#7fd18b]" : ligne.inventory_policy === "DENY" ? "text-[#ff8a8a]" : "text-[#f4c27a]"}`}>
+                    {stockConnu ? ligne.stock_au_moment : "?"}
+                  </span>
+                  <span className="text-sm opacity-70">en stock</span>
+                </div>
+                <div className="text-sm opacity-80">
+                  {!stockConnu
+                    ? "Stock inconnu"
+                    : enStock
+                    ? "Disponible"
+                    : ligne.inventory_policy === "DENY"
+                    ? "🔴 Rupture — non réassortable"
+                    : "Sur commande — réassortable"}
+                </div>
+                {pas > 1 && <div className="text-sm text-[#7fb8e6]">Se vend par multiple de {pas} pièces (même couleur).</div>}
+              </>
+            )}
+          </div>
         </div>
-      )}
 
-      <div className="flex flex-col gap-1">
-        <span className="text-sm opacity-80">Commentaire (imprimé sous l&apos;article)</span>
+        {/* Zone QUANTITÉ */}
+        <div className="flex items-center gap-3 rounded-xl bg-[#1f2125] p-3">
+          <span className="text-xs uppercase tracking-wide opacity-60 w-20">Quantité</span>
+          <button onClick={() => changerQte(-1)} className="w-14 h-12 rounded-xl bg-[#2a2d31] text-2xl">−</button>
+          <span className={`text-3xl font-bold w-16 text-center tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>{ligne.qty}</span>
+          <button onClick={() => changerQte(1)} className="w-14 h-12 rounded-xl bg-[#2a2d31] text-2xl">+</button>
+          {pas > 1 && <span className="text-sm opacity-70">par {pas}</span>}
+          {deTicket && <span className="text-sm opacity-70">max {qteMax}</span>}
+        </div>
+
+        {/* Commentaire */}
         <input
           value={ligne.commentaire ?? ""}
           maxLength={300}
           onChange={(e) => onChange({ ...ligne, commentaire: e.target.value })}
-          placeholder="ex. coloris à confirmer, livré avec housse…"
-          className={champClasse}
+          placeholder="Commentaire imprimé sous l'article (ex. coloris à confirmer, livré avec housse…)"
+          name="f-caisse-commentaire-ligne"
+          autoComplete="new-password"
+          data-form-type="other"
+          className="h-11 rounded-lg bg-[#1f2125] border border-[#3a3d42] px-3 outline-none focus:border-[#2B8AD1]"
         />
-      </div>
 
-      {alertes.includes("prix_zero") && (
-        <label className="flex items-center gap-2 text-sm text-[#f4c27a]">
-          <input type="checkbox" checked={Boolean(ligne.prix_zero_confirme)} onChange={(e) => onChange({ ...ligne, prix_zero_confirme: e.target.checked })} />
-          Oui, cet article est à 0.– volontairement (offert)
-        </label>
-      )}
-      {alertes.includes("hors_stock_deny") && (
-        <label className="flex items-center gap-2 text-sm text-[#ff8a8a]">
-          <input type="checkbox" checked={Boolean(ligne.hors_stock_confirme)} onChange={(e) => onChange({ ...ligne, hors_stock_confirme: e.target.checked })} />
-          Article non réassortable en rupture : je confirme la vente
-        </label>
-      )}
-      {alertes.includes("hors_stock_continue") && (
-        <div className="text-sm text-[#f4c27a]">Stock insuffisant : article réassortable, le complément sera commandé.</div>
-      )}
-      {retour && /—\s*Article (d'exposition|soldé)/i.test(ligne.titre) && (
-        <div className="text-sm text-[#f4c27a]">⚠ Article Expo / Soldes : normalement ni repris ni échangé.</div>
-      )}
+        {retour && !deTicket && (
+          <input
+            value={ligne.motif_retour ?? ""}
+            onChange={(e) => onChange({ ...ligne, motif_retour: e.target.value })}
+            placeholder="Motif du retour sans ticket (obligatoire) — ex. défaut, échange de couleur…"
+            name="f-caisse-motif-retour"
+            autoComplete="new-password"
+            data-form-type="other"
+            className={`h-11 rounded-lg bg-[#1f2125] border px-3 outline-none ${(ligne.motif_retour ?? "").trim().length < 3 ? "border-[#E67E22]" : "border-[#3a3d42]"}`}
+          />
+        )}
 
-      <div className="flex items-end justify-between gap-2">
-        <div className="flex flex-col items-start gap-1">
-          <button onClick={onSupprimer} className="h-11 px-4 rounded-lg bg-[#1f2125] text-[#ff8a8a]">Retirer la ligne</button>
-          {!deTicket && (
-            <button onClick={() => onChange(basculerRetour(ligne))} className="text-xs underline opacity-70 hover:opacity-100 px-1">
-              {retour ? "↪ remettre en vente" : "↩ passer en retour"}
-            </button>
-          )}
+        {/* Confirmation « article offert » demandée AVANT d'appliquer un rabais de 100 % */}
+        {aConfirmerZero && (
+          <div className="rounded-xl border-2 border-[#E67E22] bg-[#3a2f12] p-3 flex flex-col gap-2">
+            <div className="font-semibold text-[#f4c27a]">⚠ Cette ligne passe à 0.– (rabais de 100 %)</div>
+            <div className="text-sm">L&apos;article sera offert au client. Confirmes-tu ?</div>
+            <div className="flex gap-2">
+              <button onClick={() => setAConfirmerZero(null)} className="h-11 px-4 rounded-lg bg-[#1f2125]">Non, annuler le rabais</button>
+              <button
+                onClick={() => { onChange({ ...aConfirmerZero, prix_zero_confirme: true }); setAConfirmerZero(null); }}
+                className="h-11 px-4 rounded-lg bg-[#E67E22] text-black font-semibold"
+              >
+                Oui, article offert
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Lignes déjà à 0.– sans confirmation (ex. ancien panier) */}
+        {!aConfirmerZero && alertes.includes("prix_zero") && !ligne.prix_zero_confirme && (
+          <label className="flex items-center gap-2 text-sm text-[#f4c27a]">
+            <input type="checkbox" checked={false} onChange={() => onChange({ ...ligne, prix_zero_confirme: true })} />
+            Cet article est à 0.– : je confirme qu&apos;il est offert
+          </label>
+        )}
+        {alertes.includes("hors_stock_deny") && (
+          <label className="flex items-center gap-2 text-sm text-[#ff8a8a]">
+            <input type="checkbox" checked={Boolean(ligne.hors_stock_confirme)} onChange={(e) => onChange({ ...ligne, hors_stock_confirme: e.target.checked })} />
+            Article non réassortable en rupture : je confirme la vente
+          </label>
+        )}
+        {retour && /—\s*Article (d'exposition|soldé)/i.test(ligne.titre) && (
+          <div className="text-sm text-[#f4c27a]">⚠ Article Expo / Soldes : normalement ni repris ni échangé.</div>
+        )}
+
+        <div className="flex items-end justify-between gap-2">
+          <div className="flex flex-col items-start gap-1">
+            <button onClick={onSupprimer} className="h-11 px-4 rounded-lg bg-[#1f2125] text-[#ff8a8a]">Retirer la ligne</button>
+            {!deTicket && (
+              <button onClick={() => onChange(basculerRetour(ligne))} className="text-xs underline opacity-60 hover:opacity-100 px-1">
+                {retour ? "↪ remettre en vente" : "↩ passer en retour"}
+              </button>
+            )}
+          </div>
+          <button onClick={onFermer} disabled={Boolean(aConfirmerZero)} className="h-12 px-8 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-40">OK</button>
         </div>
-        <button onClick={onFermer} className="h-11 px-6 rounded-lg bg-[#2B8AD1] font-semibold">OK</button>
       </div>
-    </Modale>
+    </div>
   );
 }
 
@@ -412,8 +511,9 @@ function ArticleVolee({ onAjouter, onFermer }: { onAjouter: (l: LigneCaisse) => 
   const [prix, setPrix] = useState("");
   const [qte, setQte] = useState(1);
   const [retour, setRetour] = useState(false);
+  const [offert, setOffert] = useState(false);
   const cts = chfVersCts(prix);
-  const valide = titre.trim().length > 0 && cts !== null && cts >= 0;
+  const valide = titre.trim().length > 0 && cts !== null && cts >= 0 && (cts > 0 || retour || offert);
   return (
     <Modale titre="Article à la volée" onFermer={onFermer}>
       <input autoFocus value={titre} onChange={(e) => setTitre(e.target.value)} placeholder="Désignation" className={champClasse} />
@@ -423,7 +523,12 @@ function ArticleVolee({ onAjouter, onFermer }: { onAjouter: (l: LigneCaisse) => 
         <span className="w-8 text-center">{qte}</span>
         <button onClick={() => setQte((q) => q + 1)} className="w-11 h-11 rounded-lg bg-[#1f2125]">+</button>
       </div>
-      {cts === 0 && <div className="text-sm text-[#f4c27a]">Prix à 0.– : il faudra confirmer que c&apos;est voulu.</div>}
+      {cts === 0 && !retour && (
+        <label className="flex items-center gap-2 text-sm text-[#f4c27a]">
+          <input type="checkbox" checked={offert} onChange={(e) => setOffert(e.target.checked)} />
+          Prix à 0.– : je confirme que l&apos;article est offert
+        </label>
+      )}
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={retour} onChange={(e) => setRetour(e.target.checked)} />
         C&apos;est un retour (ligne en négatif — motif demandé ensuite)
@@ -440,6 +545,7 @@ function ArticleVolee({ onAjouter, onFermer }: { onAjouter: (l: LigneCaisse) => 
             rabais_ligne_cts: 0,
             rabais_ligne_pct: null,
             motif_retour: retour ? "" : null,
+            prix_zero_confirme: cts === 0 && offert,
           })
         }
         className="h-12 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-40"
