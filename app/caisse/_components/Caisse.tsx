@@ -18,7 +18,7 @@ import Encaissement, { type PaiementSaisi } from "./Encaissement";
 import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
 import PaiementFiche from "./PaiementFiche";
 import DetailArticle from "./DetailArticle";
-import { CANAL_AFFICHEUR, etatPanier, ouvrirAfficheur, type EtatAfficheur, type MessageAfficheur, type SuiviPaiement } from "./afficheur";
+import { CANAL_AFFICHEUR, afficheurAuto, etatPanier, ouvrirAfficheur, reglerAfficheurAuto, type EtatAfficheur, type MessageAfficheur, type SuiviPaiement } from "./afficheur";
 import {
   CLE_DERNIER_TICKET,
   PANIER_VIDE,
@@ -97,6 +97,12 @@ export default function Caisse() {
   const [suiviPaiement, setSuiviPaiement] = useState<SuiviPaiement | null>(null);
   const canalAfficheur = useRef<BroadcastChannel | null>(null);
   const etatAfficheur = useRef<EtatAfficheur>({ mode: "accueil" });
+  const [auto, setAuto] = useState(false);
+  useEffect(() => setAuto(afficheurAuto()), []);
+
+  async function afficheur() {
+    if (!(await ouvrirAfficheur())) setInfo("Chrome a bloqué la fenêtre de l'afficheur : autorise les fenêtres pop-up pour ce site (icône à droite de l'adresse).");
+  }
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
@@ -192,6 +198,9 @@ export default function Caisse() {
   async function onDeverrouille(s: SessionCaissePublique) {
     derniereActivite.current = Date.now();
     setSession(s);
+    // Option du poste : l'afficheur client se rouvre au déverrouillage (le clic
+    // sur le pavé du code est le geste qui autorise Chrome à ouvrir la fenêtre).
+    if (afficheurAuto()) void afficheur();
     const local = lirePanierLocal();
     if (local.lignes.length) {
       // Des articles attendent dans le panier : on le dit, toujours (même vendeur
@@ -492,9 +501,15 @@ export default function Caisse() {
           <span className="px-2 py-0.5 rounded bg-[#E67E22] text-black font-bold">SÉRIE TEST — tickets TKT-TEST, non valables</span>
         )}
         <span className="ml-auto">Vendeur : <span className="font-semibold">{session.prenom}</span></span>
-        <button onClick={() => void ouvrirAfficheur()} className="px-3 py-1.5 rounded-lg bg-[#2a2d31]" title="Ouvre l'écran tourné vers le client (à placer sur le second écran)">
-          🖥 Afficheur
-        </button>
+        <span className="flex items-center rounded-lg bg-[#2a2d31]">
+          <button onClick={() => void afficheur()} className="px-3 py-1.5 rounded-lg" title="Ouvre l'écran tourné vers le client sur le second écran">
+            🖥 Afficheur
+          </button>
+          <label className="flex items-center gap-1 pr-2 text-xs opacity-80" title="Rouvrir l'afficheur à chaque déverrouillage (réglage de ce poste)">
+            <input type="checkbox" checked={auto} onChange={(e) => { reglerAfficheurAuto(e.target.checked); setAuto(e.target.checked); }} />
+            auto
+          </label>
+        </span>
         <button onClick={ouvrirPaiementFiche} className="px-3 py-1.5 rounded-lg bg-[#2B8AD1] hover:brightness-110 font-semibold" title="Acompte ou solde d'une commande CMD-">
           💳 Paiement fiche
         </button>

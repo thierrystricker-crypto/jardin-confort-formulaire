@@ -82,12 +82,28 @@ export function etatPanier(
   };
 }
 
+// Option du POSTE (localStorage) : rouvrir l'afficheur à chaque déverrouillage.
+export const CLE_AFFICHEUR_AUTO = "jc-caisse-afficheur-auto";
+
+export function afficheurAuto(): boolean {
+  try { return window.localStorage.getItem(CLE_AFFICHEUR_AUTO) === "1"; } catch { return false; }
+}
+
+export function reglerAfficheurAuto(oui: boolean): void {
+  try { window.localStorage.setItem(CLE_AFFICHEUR_AUTO, oui ? "1" : "0"); } catch { /* ignore */ }
+}
+
+// La fenêtre ouverte par CETTE page : pour ne pas la rouvrir (et la recharger)
+// si elle est déjà là.
+let fenetre: Window | null = null;
+
 /**
- * Ouvre l'afficheur. Si Chrome connaît les écrans (Window Management API, une
+ * Ouvre l'afficheur. Rend false si Chrome a bloqué la fenêtre. Si Chrome connaît les écrans (Window Management API, une
  * autorisation demandée une fois), la fenêtre se place sur l'écran secondaire ;
  * sinon elle s'ouvre normalement et on la glisse sur le second écran (F11 = plein écran).
  */
-export async function ouvrirAfficheur(): Promise<void> {
+export async function ouvrirAfficheur(): Promise<boolean> {
+  if (fenetre && !fenetre.closed) return true; // déjà ouverte : on n'y touche pas
   type Ecran = { isPrimary: boolean; availLeft: number; availTop: number; availWidth: number; availHeight: number };
   const w = window as unknown as { getScreenDetails?: () => Promise<{ screens: Ecran[] }> };
   let options = "popup,width=1280,height=800";
@@ -102,5 +118,6 @@ export async function ouvrirAfficheur(): Promise<void> {
   } catch {
     /* autorisation refusée : ouverture simple */
   }
-  window.open("/caisse/afficheur", "jc-afficheur", options);
+  fenetre = window.open("/caisse/afficheur", "jc-afficheur", options);
+  return Boolean(fenetre);
 }
