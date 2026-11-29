@@ -244,6 +244,23 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await requete;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  const ventes = data ?? [];
+  // Nature comptable du ticket (demande de la comptable) : « fiche » = paiement
+  // d'une commande CMD- ou son annulation / remboursement, HORS chiffre
+  // d'affaires (la commande l'a déjà compté) ; « emporter » = vente boutique.
+  // Une ligne fiche est toujours seule sur son ticket : la nature d'un retour ou
+  // d'une annulation est celle de son ticket d'origine.
+  const brutes = (data ?? []) as unknown as { id: string; type: string; vente_origine_id: string | null }[];
+  const origines = Array.from(
+    new Set(brutes.filter((v) => v.type !== "paiement_fiche" && v.vente_origine_id).map((v) => v.vente_origine_id as string))
+  );
+  const origineFiche = new Set<string>();
+  if (origines.length) {
+    const { data: o } = await supabaseAdmin.from("ventes_caisse").select("id, type").in("id", origines);
+    for (const r of (o ?? []) as { id: string; type: string }[]) if (r.type === "paiement_fiche") origineFiche.add(r.id);
+  }
+  const ventes = brutes.map((v) => ({
+    ...v,
+    nature: v.type === "paiement_fiche" || (v.vente_origine_id && origineFiche.has(v.vente_origine_id)) ? "fiche" : "emporter",
+  }));
   return NextResponse.json({ jour: q ? null : jour, au: q ? null : au, ventes, tronque: ventes.length >= LIMITE });
 }

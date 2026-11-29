@@ -21,6 +21,7 @@ type VenteListe = {
   total_cts: number;
   stock_statut: string;
   payee_at: string;
+  nature: "emporter" | "fiche"; // fiche = paiement de commande CMD-, HORS chiffre d'affaires
 };
 
 function aujourdhui(): string {
@@ -51,6 +52,7 @@ export default function PageTickets() {
   const [q, setQ] = useState("");
   const [vendeur, setVendeur] = useState("");
   const [type, setType] = useState("");
+  const [nature, setNature] = useState<"" | "emporter" | "fiche">("");
   const [tri, setTri] = useState<Tri>("date_desc");
   const [tronque, setTronque] = useState(false);
   const [ventes, setVentes] = useState<VenteListe[]>([]);
@@ -94,7 +96,9 @@ export default function PageTickets() {
   const vendeurs = useMemo(() => [...new Set(ventes.map((v) => v.vendeur_prenom))].sort((a, b) => a.localeCompare(b, "fr")), [ventes]);
 
   const affichees = useMemo(() => {
-    const liste = ventes.filter((v) => (!vendeur || v.vendeur_prenom === vendeur) && (!type || v.type === type));
+    const liste = ventes.filter(
+      (v) => (!vendeur || v.vendeur_prenom === vendeur) && (!type || v.type === type) && (!nature || v.nature === nature)
+    );
     const cmp: Record<Tri, (a: VenteListe, b: VenteListe) => number> = {
       date_desc: (a, b) => b.payee_at.localeCompare(a.payee_at),
       date_asc: (a, b) => a.payee_at.localeCompare(b.payee_at),
@@ -105,9 +109,13 @@ export default function PageTickets() {
       client: (a, b) => (nomClient(a) || "~").localeCompare(nomClient(b) || "~", "fr") || b.payee_at.localeCompare(a.payee_at),
     };
     return [...liste].sort(cmp[tri]);
-  }, [ventes, vendeur, type, tri]);
+  }, [ventes, vendeur, type, nature, tri]);
 
   const totalJour = affichees.reduce((s, v) => s + v.total_cts, 0);
+  // La comptable sépare TOUJOURS les deux : ventes à l'emporter (CA) et paiements fiche (hors CA).
+  const emporter = affichees.filter((v) => v.nature === "emporter");
+  const fiches = affichees.filter((v) => v.nature === "fiche");
+  const somme = (l: VenteListe[]) => l.reduce((s, v) => s + v.total_cts, 0);
   const choix = "h-10 rounded-lg bg-[#2a2d31] px-3 outline-none";
 
   return (
@@ -133,11 +141,16 @@ export default function PageTickets() {
           <option value="">Tous les types</option>
           {Object.entries(LIBELLE_TYPE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
+        <select value={nature} onChange={(e) => setNature(e.target.value as "" | "emporter" | "fiche")} className={choix}>
+          <option value="">Toutes natures</option>
+          <option value="emporter">🛍 Ventes à l&apos;emporter (CA)</option>
+          <option value="fiche">💳 Paiements fiche (hors CA)</option>
+        </select>
         <select value={tri} onChange={(e) => setTri(e.target.value as Tri)} className={choix}>
           {TRIS.map(([k, l]) => <option key={k} value={k}>Tri : {l}</option>)}
         </select>
-        {(vendeur || type || tri !== "date_desc") && (
-          <button onClick={() => { setVendeur(""); setType(""); setTri("date_desc"); }} className="underline opacity-80">Réinitialiser</button>
+        {(vendeur || type || nature || tri !== "date_desc") && (
+          <button onClick={() => { setVendeur(""); setType(""); setNature(""); setTri("date_desc"); }} className="underline opacity-80">Réinitialiser</button>
         )}
       </div>
       {tronque && (
@@ -145,8 +158,29 @@ export default function PageTickets() {
       )}
       {message && <div className="text-sm rounded-lg bg-[#2a2d31] px-3 py-2">{message}</div>}
       {!q.trim() && (
-        <div className="text-sm opacity-80">
-          {affichees.length} ticket(s){affichees.length !== ventes.length ? ` sur ${ventes.length}` : ""} · solde {au > jour ? "de la période" : "du jour"}{vendeur ? ` (${vendeur})` : ""} CHF {ctsVersChf(totalJour)} (tickets de test compris le cas échéant)
+        <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            <div className="rounded-xl bg-[#1a3324] border border-[#2C7E3F] px-4 py-2">
+              <div className="text-xs uppercase tracking-wide opacity-80">🛍 Ventes à l&apos;emporter — chiffre d&apos;affaires</div>
+              <div className="text-2xl font-bold tabular-nums">CHF {ctsVersChf(somme(emporter))}</div>
+              <div className="text-xs opacity-70">{emporter.length} ticket(s), retours et annulations déduits</div>
+            </div>
+            <div className="rounded-xl bg-[#17324a] border border-[#2B8AD1] px-4 py-2">
+              <div className="text-xs uppercase tracking-wide opacity-80">💳 Paiements fiche — HORS chiffre d&apos;affaires</div>
+              <div className="text-2xl font-bold tabular-nums">CHF {ctsVersChf(somme(fiches))}</div>
+              <div className="text-xs opacity-70">{fiches.length} ticket(s) · acomptes et soldes de commandes CMD-</div>
+            </div>
+            <div className="rounded-xl bg-[#2a2d31] px-4 py-2">
+              <div className="text-xs uppercase tracking-wide opacity-80">Total encaissé</div>
+              <div className="text-2xl font-bold tabular-nums">CHF {ctsVersChf(totalJour)}</div>
+              <div className="text-xs opacity-70">
+                {affichees.length} ticket(s){affichees.length !== ventes.length ? ` sur ${ventes.length}` : ""} · {au > jour ? "période" : "jour"}{vendeur ? ` · ${vendeur}` : ""}
+              </div>
+            </div>
+          </div>
+          {affichees.some((v) => v.serie === "TEST") && (
+            <div className="text-xs opacity-60">Des tickets de la série TEST sont compris dans ces montants.</div>
+          )}
         </div>
       )}
 
@@ -160,7 +194,7 @@ export default function PageTickets() {
               <span className="w-36 text-sm opacity-80">
                 {new Date(v.payee_at).toLocaleString("fr-CH", { timeZone: "Europe/Zurich", dateStyle: "short", timeStyle: "short" })}
               </span>
-              <span className={`w-28 text-sm ${v.type === "paiement_fiche" ? "text-[#7fb8e6]" : v.type !== "vente" ? "text-[#ff8a8a]" : ""}`}>{LIBELLE_TYPE[v.type] ?? v.type}</span>
+              <span className={`w-28 text-sm ${v.type === "paiement_fiche" ? "text-[#7fb8e6]" : v.type !== "vente" ? "text-[#ff8a8a]" : ""}`}>{LIBELLE_TYPE[v.type] ?? v.type}{v.nature === "fiche" && v.type !== "paiement_fiche" ? " (fiche)" : ""}</span>
               <span className="w-24 text-sm">{v.vendeur_prenom}</span>
               <span className="flex-1 text-sm truncate opacity-90">{client || <span className="opacity-50">passage</span>}</span>
               <span className={`w-28 text-right font-semibold ${v.total_cts < 0 ? "text-[#ff6b6b]" : ""}`}>{ctsVersChf(v.total_cts)}</span>
