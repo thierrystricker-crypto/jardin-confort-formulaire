@@ -11,6 +11,7 @@ import {
   type RabaisPanier,
 } from "@/lib/caisse";
 import { titreProduit, titreVariante, type ItemGroupable } from "@/lib/picker-groupes";
+import { FOURNISSEUR_LIBRE, type LigneListe } from "@/lib/listes-achat";
 
 /** Un résultat de /api/shopify-search (texte ou exact). */
 export type ItemRecherche = ItemGroupable & {
@@ -97,6 +98,7 @@ export function itemVersLigne(item: ItemRecherche): LigneCaisse {
     titre: titreProduit(item),
     variante_titre: titreVariante(item) || null,
     image: item.variantImage || item.productImage || null,
+    fournisseur: item.vendor || null,
     qty: pas,
     order_unit: pas > 1 ? pas : null,
     prix_unitaire_cts: chfVersCts(item.price) ?? 0,
@@ -182,4 +184,133 @@ export function nouvelUuid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   const h = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+// ── Listes d'achat (table listes_achat, même format que la Stock list) ───────
+
+function gidVariante(id: string): string {
+  return id.startsWith("gid://") ? id : `gid://shopify/ProductVariant/${id}`;
+}
+
+/**
+ * Panier → lignes de liste d'achat. Règles des listes (doc 20) :
+ *   - AUCUN prix stocké pour un article Shopify (relu au moment d'en faire une
+ *     offre) — les rabais du panier ne passent donc pas ;
+ *   - un article à la volée garde son prix (fournisseur « Libre ») ;
+ *   - les retours (qty < 0) n'ont pas leur place dans une liste ;
+ *   - une même référence n'apparaît qu'une fois (la route dédoublonne par
+ *     fournisseur|sku) : les quantités sont additionnées ici.
+ */
+export function lignesVersListe(lignes: LigneCaisse[]): { lignes: LigneListe[]; ignorees: number } {
+  const map = new Map<string, LigneListe>();
+  let ignorees = 0;
+  let n = 0;
+  for (const l of lignes) {
+    if (l.qty <= 0) {
+      ignorees++;
+      continue;
+    }
+    n++;
+    const libre = l.type === "libre" || !l.shopify_variant_id;
+    const ligne: LigneListe = libre
+      ? {
+          fournisseur: FOURNISSEUR_LIBRE,
+          sku: (l.sku ?? "").trim() || `LIBRE-${Date.now().toString(36).toUpperCase()}-${n}`,
+          titre: l.titre,
+          variante_titre: l.variante_titre ?? null,
+          variant_id: null,
+          product_id: null,
+          statut_fiche: null,
+          qty: l.qty,
+          image_url: null,
+          prix: l.prix_unitaire_cts / 100,
+        }
+      : {
+          fournisseur: (l.fournisseur ?? "").trim() || "Shopify",
+          sku: (l.sku ?? "").trim() || `VAR-${String(l.shopify_variant_id).split("/").pop()}`,
+          titre: l.titre,
+          variante_titre: l.variante_titre ?? null,
+          variant_id: gidVariante(String(l.shopify_variant_id)),
+          product_id: l.product_id ?? null,
+          statut_fiche: "ACTIVE",
+          qty: l.qty,
+          image_url: l.image ?? null,
+        };
+    const cle = `${ligne.fournisseur}|${ligne.sku}`;
+    const deja = map.get(cle);
+    if (deja) deja.qty += ligne.qty;
+    else map.set(cle, ligne);
+  }
+  return { lignes: Array.from(map.values()), ignorees };
+}
+
+export type EtatArticle = {
+  prix_cts: number | null;
+  compare_at_cts: number | null;
+  stock: number | null;
+  inventory_policy: "DENY" | "CONTINUE" | null;
+  actif: boolean;
+};
+
+/**
+ * Liste d'achat → lignes de panier, avec l'état Shopify DU MOMENT (prix,
+ * stock). Une variante qui n'est plus ACTIVE est écartée (la caisse ne vend
+ * jamais une fiche brouillon ou archivée). Un article hors Shopify devient une
+ * ligne à la volée — à 0.– s'il n'a pas de prix : à compléter.
+ */
+export function listeVersLignes(
+  lignesListe: LigneListe[],
+  etats: Record<string, EtatArticle>
+): { lignes: LigneCaisse[]; ecartees: string[]; sansPrix: number } {
+  const lignes: LigneCaisse[] = [];
+  const ecartees: string[] = [];
+  let sansPrix = 0;
+  for (const x of lignesListe) {
+    const qty = Math.max(1, Number(x.qty) || 1);
+    const nom = [x.titre || x.sku, x.variante_titre].filter(Boolean).join(" / ");
+    if (x.variant_id) {
+      const e = etats[gidVariante(x.variant_id)];
+      if (!e || !e.actif || e.prix_cts === null) {
+        ecartees.push(nom);
+        continue;
+      }
+      lignes.push({
+        cle: nouvelleCle(),
+        type: "shopify",
+        shopify_variant_id: gidVariante(x.variant_id),
+        product_id: x.product_id,
+        sku: x.sku.startsWith("VAR-") ? null : x.sku,
+        titre: x.titre || x.sku,
+        variante_titre: x.variante_titre,
+        image: x.image_url,
+        fournisseur: x.fournisseur,
+        qty,
+        prix_unitaire_cts: e.prix_cts,
+        compare_at_cts: e.compare_at_cts,
+        rabais_ligne_cts: 0,
+        rabais_ligne_pct: null,
+        inventory_policy: e.inventory_policy,
+        stock_au_moment: e.stock,
+        hors_stock_confirme: false,
+        prix_zero_confirme: false,
+      });
+    } else {
+      const prixCts = x.prix !== null && x.prix !== undefined ? Math.round(Number(x.prix) * 100) : 0;
+      if (!prixCts) sansPrix++;
+      lignes.push({
+        cle: nouvelleCle(),
+        type: "libre",
+        sku: x.fournisseur === FOURNISSEUR_LIBRE ? null : x.sku,
+        titre: x.titre || x.sku,
+        variante_titre: x.variante_titre,
+        fournisseur: x.fournisseur,
+        qty,
+        prix_unitaire_cts: prixCts,
+        rabais_ligne_cts: 0,
+        rabais_ligne_pct: null,
+        prix_zero_confirme: false,
+      });
+    }
+  }
+  return { lignes, ecartees, sansPrix };
 }

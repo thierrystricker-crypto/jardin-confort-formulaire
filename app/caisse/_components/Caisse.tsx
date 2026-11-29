@@ -15,6 +15,7 @@ import Deverrouillage, { type SessionCaissePublique, type VendeurPublic } from "
 import Recherche, { type ModeAffichage } from "./Recherche";
 import PanierVue from "./PanierVue";
 import Encaissement, { type PaiementSaisi } from "./Encaissement";
+import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
 import {
   CLE_DERNIER_TICKET,
   PANIER_VIDE,
@@ -82,6 +83,8 @@ export default function Caisse() {
   const [fin, setFin] = useState<FinVente | null>(null);
   const [reprise, setReprise] = useState<{ panier: Panier; autreVendeur: boolean } | null>(null);
   const [alerteStock, setAlerteStock] = useState<{ item: ItemRecherche; qty: number } | null>(null);
+  const [creerListe, setCreerListe] = useState(false);
+  const [choisirListe, setChoisirListe] = useState(false);
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
@@ -415,6 +418,9 @@ export default function Caisse() {
         <button onClick={() => { void chargerAttentes(); setAttenteOuverte(true); }} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">
           ⏸ En attente ({attentes.length})
         </button>
+        <button onClick={() => setChoisirListe(true)} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]" title="Charger une liste d'achat préparée à l'avance">
+          🛒 Listes d&apos;achat
+        </button>
         <button onClick={reimprimerDernier} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]" title="Réimprimer le dernier ticket (F9)">
           🖨 Dernier ticket (F9)
         </button>
@@ -446,6 +452,7 @@ export default function Caisse() {
           onPayer={ouvrirEncaissement}
           onAttente={() => setLibelleAttente("")}
           onVider={vider}
+          onListe={() => setCreerListe(true)}
         />
       </div>
 
@@ -514,6 +521,38 @@ export default function Caisse() {
             </button>
           </div>
         </div>
+      )}
+
+      {creerListe && (
+        <CreerListeAchat
+          lignes={panier.lignes}
+          vendeur={session.prenom}
+          client={panier.client?.libelle ?? null}
+          onCree={({ nom, viderPanier }) => {
+            setCreerListe(false);
+            if (viderPanier) {
+              setPanier({ ...PANIER_VIDE, vendeur_id: session.vendeur_id });
+              setAvis({});
+            }
+            setInfo(`Liste d'achat « ${nom} » créée — disponible dans le formulaire d'offre (onglet 🛒 Liste d'achat).`);
+          }}
+          onFermer={() => setCreerListe(false)}
+        />
+      )}
+
+      {choisirListe && (
+        <ChoisirListeAchat
+          onFermer={() => setChoisirListe(false)}
+          onCharger={({ nom, lignes, ecartees, sansPrix }) => {
+            setChoisirListe(false);
+            // Ajout À LA SUITE du panier (comme dans le formulaire d'offre).
+            setPanier({ ...panier, vendeur_id: panier.vendeur_id ?? session.vendeur_id, lignes: [...panier.lignes, ...lignes] });
+            const morceaux = [`Liste « ${nom} » ajoutée : ${lignes.length} ligne(s).`];
+            if (sansPrix) morceaux.push(`${sansPrix} article(s) à la volée sans prix : à compléter (clic sur la ligne).`);
+            if (ecartees.length) morceaux.push(`Écarté(s), plus actif(s) dans Shopify : ${ecartees.join(", ")}.`);
+            setInfo(morceaux.join(" "));
+          }}
+        />
       )}
 
       {alerteStock && (

@@ -30,9 +30,10 @@ type Props = {
   onPayer: () => void;
   onAttente: () => void;
   onVider: () => void;
+  onListe: () => void;   // créer une liste d'achat avec ce panier
 };
 
-export default function PanierVue({ panier, totaux, surbrillance, avis, onChange, onPayer, onAttente, onVider }: Props) {
+export default function PanierVue({ panier, totaux, surbrillance, avis, onChange, onPayer, onAttente, onVider, onListe }: Props) {
   const [edition, setEdition] = useState<string | null>(null);
   const [rabaisOuvert, setRabaisOuvert] = useState(false);
   const [volee, setVolee] = useState(false);
@@ -137,12 +138,20 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
         <div className="text-xs text-[#f4c27a]">{blocages[0]}{blocages.length > 1 ? ` (+${blocages.length - 1})` : ""}</div>
       )}
 
-      <div className="grid grid-cols-3 gap-2">
-        <button onClick={onVider} disabled={!panier.lignes.length} className="h-12 rounded-xl bg-[#1f2125] hover:bg-[#33373c] disabled:opacity-40 text-sm">
-          🗑 Vider
+      <div className="grid grid-cols-[3rem_1fr_1fr_1.6fr] gap-2">
+        <button onClick={onVider} disabled={!panier.lignes.length} title="Vider le panier" className="h-12 rounded-xl bg-[#1f2125] hover:bg-[#33373c] disabled:opacity-40">
+          🗑
         </button>
         <button onClick={onAttente} disabled={!panier.lignes.length} className="h-12 rounded-xl bg-[#1f2125] hover:bg-[#33373c] disabled:opacity-40 text-sm">
-          ⏸ En attente
+          ⏸ Attente
+        </button>
+        <button
+          onClick={onListe}
+          disabled={!panier.lignes.some((l) => l.qty > 0)}
+          title="Créer une liste d'achat avec ce panier (utilisable dans le formulaire d'offre)"
+          className="h-12 rounded-xl bg-[#1f2125] hover:bg-[#33373c] disabled:opacity-40 text-sm"
+        >
+          🛒 Liste d&apos;achat
         </button>
         <button
           onClick={onPayer}
@@ -313,6 +322,9 @@ function EditeurLigne({
           {/* Zone PRIX */}
           <div className="rounded-xl bg-[#1f2125] p-3 flex flex-col gap-2">
             <div className="text-xs uppercase tracking-wide opacity-60">Prix</div>
+            {ligne.type === "libre" && !deTicket ? (
+              <PrixVolee ligne={ligne} onChange={(l) => proposer(recalculerLigne(l))} />
+            ) : (
             <div className="flex items-baseline gap-2">
               <span className="text-xl font-semibold tabular-nums">{ctsVersChf(ligne.prix_unitaire_cts)}</span>
               <span className="text-sm opacity-70">/ pce</span>
@@ -323,6 +335,7 @@ function EditeurLigne({
                 </>
               )}
             </div>
+            )}
             {!deTicket ? (
               <>
                 <div className="flex items-center gap-2">
@@ -466,6 +479,33 @@ function EditeurLigne({
           <button onClick={onFermer} disabled={Boolean(aConfirmerZero)} className="h-12 px-8 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-40">OK</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Prix d'un article à la volée (ex. ligne venue d'une liste d'achat sans prix).
+function PrixVolee({ ligne, onChange }: { ligne: LigneCaisse; onChange: (l: LigneCaisse) => void }) {
+  const [saisie, setSaisie] = useState(ligne.prix_unitaire_cts ? ctsVersChf(ligne.prix_unitaire_cts).replace(/'/g, "") : "");
+  function valider() {
+    const cts = chfVersCts(saisie);
+    if (cts === null || cts < 0) return;
+    onChange({ ...ligne, prix_unitaire_cts: cts, prix_zero_confirme: false });
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        value={saisie}
+        onChange={(e) => setSaisie(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && valider()}
+        onBlur={valider}
+        inputMode="decimal"
+        placeholder="Prix TTC / pce"
+        name="f-caisse-prix-volee"
+        autoComplete="new-password"
+        data-form-type="other"
+        className={`h-10 w-32 rounded-lg bg-[#2a2d31] border px-3 text-lg outline-none focus:border-[#2B8AD1] ${ligne.prix_unitaire_cts ? "border-[#3a3d42]" : "border-[#E67E22]"}`}
+      />
+      <span className="text-sm opacity-70">/ pce</span>
     </div>
   );
 }

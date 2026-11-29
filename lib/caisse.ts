@@ -51,6 +51,7 @@ export type LigneCaisse = {
   motif_retour?: string | null;
   commentaire?: string | null;       // texte libre imprimé sous l'article (≤ 300)
   order_unit?: number | null;        // vente par multiple de N (tag orderunitN) — écran seulement
+  fournisseur?: string | null;       // marque Shopify (vendor) — sert à créer une liste d'achat ; écran seulement
 };
 
 export type RabaisPanier =
