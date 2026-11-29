@@ -1,0 +1,215 @@
+// app/api/caisse/ventes/route.ts
+// Tickets de la caisse (C1, 29.11.2026).
+//
+// POST → encaisser un ticket (vente, retour, échange ou annulation).
+//   Corps : { id (uuid généré par le navigateur), client_id?, rabais_panier,
+//             total_attendu_cts, annulation?, lignes: LigneCaisse[], paiements[] }
+//   1. session caisse obligatoire : le vendeur vient du cookie signé, jamais du corps ;
+//   2. RPC encaisser_vente_caisse : tout ou rien, numéro attribué par la base ;
+//   3. sortie de stock Shopify des lignes vendues (décrément seul).
+//   → { vente: { id, numero, type, total_cts, tva_cts, arrondi_cts, stock_statut, deja }, stock }
+//
+// GET  ?jour=AAAA-MM-JJ (défaut : aujourd'hui, heure de Zurich) | ?q=TKT-…|nom
+//   → { ventes: [...] } — la liste « Derniers tickets ». Pas de session caisse
+//   exigée : la liste et la réimpression restent accessibles caisse verrouillée.
+
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase";
+import { carteSimuleeAutorisee, lireSession, poserSession, serieCaisse } from "@/lib/caisse-session";
+import {
+  calculerTotaux,
+  ligneVersRpc,
+  messageErreurRpc,
+  type LigneCaisse,
+  type RabaisPanier,
+} from "@/lib/caisse";
+import { sortirStockVente } from "@/lib/caisse-stock";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type PaiementEntrant = {
+  moyen?: unknown;
+  sens?: unknown;
+  montant_cts?: unknown;
+  recu_cts?: unknown;
+  carte_ref?: unknown;
+};
+
+type ClientRow = {
+  id: number;
+  numero_client: string | null;
+  nom: string | null;
+  prenom: string | null;
+  societe: string | null;
+  email: string | null;
+  npa: string | null;
+  ville: string | null;
+};
+
+function entier(v: unknown): number | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isInteger(n) ? n : null;
+}
+
+export async function POST(request: NextRequest) {
+  const session = lireSession(request);
+  if (!session) return NextResponse.json({ error: "Caisse verrouillée : déverrouille-la avec ton code" }, { status: 401 });
+
+  try {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+
+    const id = typeof body.id === "string" && UUID.test(body.id) ? body.id : null;
+    if (!id) return NextResponse.json({ error: "Identifiant de ticket invalide" }, { status: 400 });
+
+    const lignes = Array.isArray(body.lignes) ? (body.lignes as LigneCaisse[]) : [];
+    if (lignes.length === 0) return NextResponse.json({ error: "Le panier est vide" }, { status: 400 });
+    if (lignes.length > 200) return NextResponse.json({ error: "Trop de lignes" }, { status: 413 });
+
+    // Le rabais panier est recalculé ici comme à l'écran : la base contrôlera le total.
+    const rabais = (body.rabais_panier ?? { mode: "aucun" }) as RabaisPanier;
+    const totaux = calculerTotaux(lignes, rabais);
+
+    // Paiements : liste blanche ; la carte de C1 est un faux terminal.
+    const paiements: Record<string, unknown>[] = [];
+    for (const p of Array.isArray(body.paiements) ? (body.paiements as PaiementEntrant[]) : []) {
+      const moyen = p.moyen === "cash" || p.moyen === "carte" ? p.moyen : null;
+      const sens = p.sens === "encaissement" || p.sens === "remboursement" ? p.sens : null;
+      const montant = entier(p.montant_cts);
+      if (!moyen || !sens || montant === null || montant <= 0)
+        return NextResponse.json({ error: "Paiement invalide" }, { status: 400 });
+      if (moyen === "carte" && !carteSimuleeAutorisee())
+        return NextResponse.json(
+          { error: "Paiement carte indisponible : le terminal n'est pas encore relié (chantier C2)" },
+          { status: 400 }
+        );
+      const recu = moyen === "cash" && sens === "encaissement" ? entier(p.recu_cts) : null;
+      paiements.push({
+        moyen,
+        sens,
+        montant_cts: montant,
+        recu_cts: recu,
+        simule: moyen === "carte",
+        carte_ref: moyen === "carte" ? { terminal: "simulation" } : null,
+      });
+    }
+
+    // Client : relu en base, jamais pris tel quel du navigateur.
+    let clientId: number | null = null;
+    let clientSnapshot: Record<string, unknown> | null = null;
+    const idClient = entier(body.client_id);
+    if (idClient !== null && idClient > 0) {
+      const { data: c, error: errC } = await supabaseAdmin
+        .from("clients")
+        .select("id, numero_client, nom, prenom, societe, email, npa, ville")
+        .eq("id", idClient)
+        .maybeSingle();
+      if (errC) return NextResponse.json({ error: errC.message }, { status: 500 });
+      if (!c) return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
+      const cl = c as ClientRow;
+      clientId = cl.id;
+      clientSnapshot = {
+        numero_client: cl.numero_client,
+        nom: cl.nom,
+        prenom: cl.prenom,
+        societe: cl.societe,
+        // Une adresse « sans-email. » est générée : jamais reprise sur un document.
+        email: cl.email && !cl.email.toLowerCase().startsWith("sans-email.") ? cl.email : null,
+        npa: cl.npa,
+        ville: cl.ville,
+      };
+    }
+
+    const charge = {
+      id,
+      serie: serieCaisse(),
+      vendeur_id: session.vendeur_id,
+      client_id: clientId,
+      client_snapshot: clientSnapshot,
+      rabais_panier_cts: totaux.rabais_panier_cts,
+      rabais_panier_pct: totaux.rabais_panier_pct,
+      total_attendu_cts: entier(body.total_attendu_cts),
+      annulation: body.annulation === true,
+      lignes: lignes.map(ligneVersRpc),
+      paiements,
+    };
+
+    const { data, error } = await supabaseAdmin.rpc("encaisser_vente_caisse", { p: charge });
+    if (error) {
+      const { code, message } = messageErreurRpc(error.message);
+      return poserSession(NextResponse.json({ error: message, code }, { status: 409 }), session);
+    }
+
+    const vente = data as {
+      id: string;
+      numero: string;
+      deja: boolean;
+      type?: string;
+      total_cts?: number;
+      tva_cts?: number;
+      arrondi_cts?: number;
+      stock_statut?: string;
+    };
+
+    // Sortie de stock : seulement pour un ticket NOUVEAU (un double-clic ne
+    // redécrémente rien). Un échec ne défait pas la vente : elle est payée.
+    let stock: unknown = null;
+    if (!vente.deja && vente.stock_statut === "a_faire") {
+      try {
+        stock = await sortirStockVente({ id: vente.id, numero: vente.numero, vendeur_prenom: session.prenom });
+      } catch (e) {
+        stock = { stock_statut: "erreur", erreur: (e as Error).message };
+      }
+    }
+
+    return poserSession(NextResponse.json({ vente, stock }), session);
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+  }
+}
+
+/** Date du jour en heure de Zurich (jamais toISOString().slice : la veille après 23 h). */
+function aujourdhuiZurich(): string {
+  return new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Zurich" }).format(new Date());
+}
+
+/** Bornes UTC d'un jour civil de Zurich. */
+function bornesJour(jour: string): { debut: string; fin: string } {
+  const [a, m, j] = jour.split("-").map(Number);
+  const midiUtc = new Date(Date.UTC(a, m - 1, j, 12));
+  const heureZurich = Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", hour: "2-digit", hourCycle: "h23" }).format(midiUtc)
+  );
+  const decalageH = heureZurich - 12; // +1 en hiver, +2 en été
+  const debut = new Date(Date.UTC(a, m - 1, j, 0) - decalageH * 3600_000);
+  const fin = new Date(debut.getTime() + 24 * 3600_000);
+  return { debut: debut.toISOString(), fin: fin.toISOString() };
+}
+
+const COLONNES_LISTE =
+  "id, numero, serie, type, vente_origine_id, vendeur_prenom, client_id, client_snapshot, total_cts, stock_statut, payee_at";
+
+export async function GET(request: NextRequest) {
+  const q = (request.nextUrl.searchParams.get("q") ?? "").trim();
+  const jourParam = request.nextUrl.searchParams.get("jour") ?? "";
+  const jour = /^\d{4}-\d{2}-\d{2}$/.test(jourParam) ? jourParam : aujourdhuiZurich();
+
+  let requete = supabaseAdmin.from("ventes_caisse").select(COLONNES_LISTE).order("payee_at", { ascending: false }).limit(200);
+
+  if (q) {
+    // Recherche : numéro de ticket, ou nom / société du client (instantané figé au paiement).
+    const motif = q.replace(/[%,()*]/g, " ").trim();
+    requete = requete.or(
+      `numero.ilike.*${motif}*,client_snapshot->>nom.ilike.*${motif}*,client_snapshot->>societe.ilike.*${motif}*`
+    );
+  } else {
+    const { debut, fin } = bornesJour(jour);
+    requete = requete.gte("payee_at", debut).lt("payee_at", fin);
+  }
+
+  const { data, error } = await requete;
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ jour: q ? null : jour, ventes: data ?? [] });
+}
