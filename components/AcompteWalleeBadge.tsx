@@ -11,6 +11,8 @@
 //
 // v3 (02.11.2026) : lit /api/acomptes, qui réunit les paiements Wallee (FULFILL)
 // et les liens carte Saferpay (PAID). Le libellé suit la tranche et le moyen.
+// 29.11.2026 : + les paiements fiche encaissés à la caisse du magasin (source
+// « caisse », migration 038), annulations déduites par la route.
 // Le nom du fichier reste `AcompteWalleeBadge` pour ne pas disperser le diff ;
 // il sera renommé au chantier dashboard 2.0.
 
@@ -18,7 +20,7 @@ import React, { useCallback, useEffect, useState } from "react";
 
 type Encaissement = {
   id: string;
-  source: "wallee" | "saferpay";
+  source: "wallee" | "saferpay" | "caisse";
   moyen: string;
   tranche: string | null;
   montant: number | string | null;
@@ -82,7 +84,7 @@ export default function AcompteWalleeBadge({ numero }: { numero: string }) {
         return (
           <span key={`${e.source}-${e.id}`}
             className="inline-flex items-center rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300"
-            title={`Paiement confirmé par ${e.source === "saferpay" ? "Saferpay" : "Wallee"} (${e.moyen}${e.reference ? `, réf. ${e.reference}` : ""})`}>
+            title={`Paiement confirmé par ${e.source === "saferpay" ? "Saferpay" : e.source === "caisse" ? "la caisse du magasin" : "Wallee"} (${e.moyen}${e.reference ? `, réf. ${e.reference}` : ""})`}>
             ✅ {libelle(e.tranche)}{date ? ` le ${date}` : ""}{montant ? ` — ${montant}` : ""} · {e.moyen}
           </span>
         );

@@ -23,6 +23,9 @@ export function versV2(chemin: string): string | null {
   const [, pathname, suite] = m;
   if (pathname !== "/dashboard" && !pathname.startsWith("/dashboard/")) return null;
   if (RESTENT_EN_V1.some((r) => r.test(pathname))) return null;
+  // 29.11.2026 : pages v1 montées DANS la caisse (fiche client, nouveau client) :
+  // la coquille v2 (menu, en-tête) n'a pas sa place dans cette petite fenêtre.
+  if (/[?&]cadre=caisse(&|$)/.test(suite)) return null;
   // 10.10.2026 : Jardi a sa page v2 (/v2/jardi, même API, même base).
   // L'ancienne adresse ThunderAI ouvre Jardi sur la source Thunderbird.
   if (/^\/dashboard\/thunderai\/?$/.test(pathname)) return "/v2/jardi?source=thunderai";
