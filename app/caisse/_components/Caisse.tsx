@@ -18,6 +18,7 @@ import Encaissement, { type PaiementSaisi } from "./Encaissement";
 import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
 import PaiementFiche from "./PaiementFiche";
 import DetailArticle from "./DetailArticle";
+import { CANAL_AFFICHEUR, etatPanier, ouvrirAfficheur, type EtatAfficheur, type MessageAfficheur, type SuiviPaiement } from "./afficheur";
 import {
   CLE_DERNIER_TICKET,
   PANIER_VIDE,
@@ -93,6 +94,9 @@ export default function Caisse() {
   const [ficheOuverte, setFicheOuverte] = useState(false);
   const [detail, setDetail] = useState<{ productId: string; varianteId?: string | null } | null>(null);
   const [texteExterne, setTexteExterne] = useState<{ texte: string; n: number } | null>(null);
+  const [suiviPaiement, setSuiviPaiement] = useState<SuiviPaiement | null>(null);
+  const canalAfficheur = useRef<BroadcastChannel | null>(null);
+  const etatAfficheur = useRef<EtatAfficheur>({ mode: "accueil" });
   const [attenteOuverte, setAttenteOuverte] = useState(false);
   const [attentes, setAttentes] = useState<TicketAttente[]>([]);
   const [libelleAttente, setLibelleAttente] = useState<string | null>(null);
@@ -456,6 +460,27 @@ export default function Caisse() {
   // ── Rendu ──
   if (chargement) return <div className="min-h-screen bg-[#1f2125] text-white p-8">Chargement de la caisse…</div>;
   if (!etat) return <div className="min-h-screen bg-[#1f2125] text-white p-8">{info || "Caisse indisponible."}</div>;
+  // ── Afficheur client (second écran) ──
+  // Caisse verrouillée → accueil ; vente terminée → « Merci » ; sinon le panier.
+  useEffect(() => {
+    const canal = new BroadcastChannel(CANAL_AFFICHEUR);
+    canalAfficheur.current = canal;
+    canal.onmessage = (e: MessageEvent<MessageAfficheur>) => {
+      if (e.data?.type === "demande") canal.postMessage({ type: "etat", etat: etatAfficheur.current } satisfies MessageAfficheur);
+    };
+    return () => { canal.close(); canalAfficheur.current = null; };
+  }, []);
+
+  useEffect(() => {
+    const etat: EtatAfficheur = !session
+      ? { mode: "accueil" }
+      : fin
+        ? { mode: "merci", total_cts: fin.total_cts, rendu_cts: fin.rendu_cts }
+        : etatPanier(panier.lignes, totaux, encaisser ? suiviPaiement : null);
+    etatAfficheur.current = etat;
+    canalAfficheur.current?.postMessage({ type: "etat", etat } satisfies MessageAfficheur);
+  }, [session, fin, panier.lignes, totaux, encaisser, suiviPaiement]);
+
   if (!session)
     return <Deverrouillage vendeurs={etat.vendeurs} initialisation={etat.initialisation} onDeverrouille={(s) => void onDeverrouille(s)} />;
 
@@ -467,6 +492,9 @@ export default function Caisse() {
           <span className="px-2 py-0.5 rounded bg-[#E67E22] text-black font-bold">SÉRIE TEST — tickets TKT-TEST, non valables</span>
         )}
         <span className="ml-auto">Vendeur : <span className="font-semibold">{session.prenom}</span></span>
+        <button onClick={() => void ouvrirAfficheur()} className="px-3 py-1.5 rounded-lg bg-[#2a2d31]" title="Ouvre l'écran tourné vers le client (à placer sur le second écran)">
+          🖥 Afficheur
+        </button>
         <button onClick={ouvrirPaiementFiche} className="px-3 py-1.5 rounded-lg bg-[#2B8AD1] hover:brightness-110 font-semibold" title="Acompte ou solde d'une commande CMD-">
           💳 Paiement fiche
         </button>
@@ -522,7 +550,8 @@ export default function Caisse() {
           envoi={envoi}
           erreur={erreur}
           onValider={(p) => void valider(p)}
-          onFermer={() => { setEncaisser(false); setFocusSignal((n) => n + 1); }}
+          onFermer={() => { setEncaisser(false); setSuiviPaiement(null); setFocusSignal((n) => n + 1); }}
+          onSuivi={setSuiviPaiement}
         />
       )}
 

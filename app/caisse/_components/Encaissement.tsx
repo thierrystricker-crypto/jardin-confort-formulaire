@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { chfVersCts, ctsVersChf } from "@/lib/caisse";
+import type { SuiviPaiement } from "./afficheur";
 
 export type PaiementSaisi = {
   moyen: "cash" | "carte";
@@ -33,13 +34,14 @@ type Props = {
   erreur: string;
   onValider: (paiements: PaiementSaisi[]) => void;
   onFermer: () => void;
+  onSuivi?: (s: SuiviPaiement) => void; // afficheur client : montant, reçu, rendu
 };
 
 // Paiement en plusieurs parts (cash + carte, deux cartes…) : chaque part est
 // saisie puis validée ; le ticket part à la base quand le reste tombe à zéro.
 // 🔴 Dès qu'une part CARTE est acceptée, l'argent est débité : la fenêtre ne se
 // ferme plus tant que l'encaissement n'est pas terminé (sinon : débit sans ticket).
-export default function Encaissement({ totalCts, carteDisponible, envoi, erreur, onValider, onFermer }: Props) {
+export default function Encaissement({ totalCts, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi }: Props) {
   const remboursement = totalCts < 0;
   const montant = Math.abs(totalCts);
   const [parts, setParts] = useState<PaiementSaisi[]>([]);
@@ -68,6 +70,17 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
   const recuCts = recu.trim() ? chfVersCts(recu) : partCts;
   const rendu = recuCts !== null ? recuCts - partCts : null;
   const sens = remboursement ? "remboursement" : "encaissement";
+
+  // L'afficheur client suit la saisie : part en cours, montant reçu, rendu.
+  const recuSaisi = moyen === "cash" && recu.trim() ? chfVersCts(recu) : null;
+  useEffect(() => {
+    onSuivi?.({
+      a_payer_cts: remboursement ? montant : partCts,
+      deja_cts: deja,
+      recu_cts: recuSaisi,
+      rendu_cts: recuSaisi !== null && recuSaisi >= partCts ? recuSaisi - partCts : null,
+    });
+  }, [onSuivi, remboursement, montant, partCts, deja, recuSaisi]);
 
   function ajouterPart(p: PaiementSaisi) {
     const toutes = [...parts, p];
