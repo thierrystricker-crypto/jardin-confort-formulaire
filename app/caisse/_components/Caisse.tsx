@@ -187,11 +187,33 @@ export default function Caisse() {
   function reimprimerDernier() {
     let id: string | null = null;
     try { id = window.localStorage.getItem(CLE_DERNIER_TICKET); } catch { /* ignore */ }
-    if (!id) {
-      setInfo("Aucun ticket récent sur ce poste.");
+    if (id) {
+      window.open(`/caisse/ticket/${id}?auto=1`, "_blank");
       return;
     }
-    window.open(`/caisse/ticket/${id}?auto=1`, "_blank");
+    // Rien en mémoire sur ce navigateur (autre poste, mémoire vidée, ou nouvelle
+    // adresse de preview Vercel = nouvelle mémoire) : on prend le dernier ticket
+    // du jour dans la base. La fenêtre est ouverte TOUT DE SUITE (dans le geste),
+    // sinon Chrome la bloquerait après l'attente du serveur.
+    const fenetre = window.open("about:blank", "_blank");
+    void (async () => {
+      try {
+        const res = await fetch("/api/caisse/ventes", { cache: "no-store" });
+        const json = await res.json();
+        const dernier = (json.ventes ?? [])[0] as { id: string } | undefined;
+        if (!res.ok || !dernier) {
+          fenetre?.close();
+          setInfo("Aucun ticket aujourd'hui.");
+          return;
+        }
+        try { window.localStorage.setItem(CLE_DERNIER_TICKET, dernier.id); } catch { /* ignore */ }
+        if (fenetre) fenetre.location.href = `/caisse/ticket/${dernier.id}?auto=1`;
+        else window.open(`/caisse/ticket/${dernier.id}?auto=1`, "_blank");
+      } catch {
+        fenetre?.close();
+        setInfo("Connexion impossible : dernier ticket introuvable.");
+      }
+    })();
   }
 
   // ── Déverrouillage ──
