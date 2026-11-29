@@ -253,9 +253,10 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
                 <button
                   key={g.key}
                   onClick={() => setOuvert(g.key)}
-                  className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] px-3 py-2 flex justify-between gap-2"
+                  className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] pl-1.5 pr-3 py-1.5 flex items-center justify-between gap-2"
                 >
-                  <span className="truncate">
+                  <Vignette src={g.variantes[0]?.variantImage || g.image} />
+                  <span className="truncate flex-1 min-w-0">
                     <span className="font-semibold">{g.titre}</span>
                     {g.variantes.length === 1 && titreVariante(g.variantes[0]) && (
                       <span className="text-[#7fb8e6]"> / {titreVariante(g.variantes[0])}</span>
@@ -276,6 +277,15 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal }: Prop
   );
 }
 
+// Petite image carrée du mode liste (fond blanc : les packshots sont détourés).
+function Vignette({ src }: { src?: string | null }) {
+  return (
+    <span className="w-11 h-11 shrink-0 bg-white rounded-md flex items-center justify-center overflow-hidden">
+      {src ? <img src={src} alt="" loading="lazy" className="max-h-full max-w-full object-contain" /> : null}
+    </span>
+  );
+}
+
 function ResumeStock({ g }: { g: Groupe<ItemRecherche> }) {
   if (!g.nbConnus) return <span className="text-xs opacity-60">stock ?</span>;
   if (g.stockTotal > 0) return <span className="text-xs text-[#7fd18b]">{g.stockTotal} en stock</span>;
@@ -288,8 +298,9 @@ function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; comp
   const nom = titreVariante(item) || item.variant;
   if (compact) {
     return (
-      <button onClick={() => onAjouter(item)} className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] px-3 py-2 flex justify-between gap-2">
-        <span className="truncate">{nom} <span className="opacity-60 text-xs">{item.sku}</span></span>
+      <button onClick={() => onAjouter(item)} className="text-left rounded-lg bg-[#2a2d31] hover:bg-[#33373c] pl-1.5 pr-3 py-1.5 flex items-center justify-between gap-2">
+        <Vignette src={item.variantImage} />
+        <span className="truncate flex-1 min-w-0">{nom} <span className="opacity-60 text-xs">{item.sku}</span></span>
         <span className="whitespace-nowrap text-sm flex items-center gap-2">
           {promo && <span className="line-through opacity-50 text-xs">{item.compareAtPrice}</span>}
           {prix(item)} <BadgeStock item={item} />
