@@ -34,7 +34,24 @@ export async function GET(request: NextRequest) {
   });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const clients = ((data ?? []) as ClientRpc[]).map((c) => ({
+  const trouves = (data ?? []) as ClientRpc[];
+
+  // Rue et n° : lus sur la fiche (lecture par clé primaire, 25 lignes max),
+  // pour ne pas dépendre des colonnes que renvoie la RPC.
+  const rues = new Map<number, string>();
+  const ids = trouves.map((c) => c.id);
+  if (ids.length > 0) {
+    const { data: adresses } = await supabaseAdmin
+      .from("clients")
+      .select("id, rue, numero_rue")
+      .in("id", ids);
+    for (const a of (adresses ?? []) as { id: number; rue: string | null; numero_rue: string | null }[]) {
+      const rue = [a.rue?.trim(), a.numero_rue?.trim()].filter(Boolean).join(" ");
+      if (rue) rues.set(a.id, rue);
+    }
+  }
+
+  const clients = trouves.map((c) => ({
     id: c.id,
     numero_client: c.numero_client,
     nom: c.nom,
@@ -43,6 +60,7 @@ export async function GET(request: NextRequest) {
     // Une adresse « sans-email. » est générée : jamais affichée.
     email: c.email && !c.email.toLowerCase().startsWith("sans-email.") ? c.email : null,
     tel1: c.tel1,
+    rue: rues.get(c.id) ?? null,
     npa: c.npa,
     ville: c.ville,
   }));

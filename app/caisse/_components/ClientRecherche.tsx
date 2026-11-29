@@ -20,6 +20,7 @@ type ClientTrouve = {
   societe?: string | null;
   email?: string | null;
   tel1?: string | null;
+  rue?: string | null;
   npa?: string | null;
   ville?: string | null;
   nb_offres?: number;
@@ -143,7 +144,7 @@ export default function ClientRecherche({ actuel, onChoisir, onFermer }: Props) 
                         {libelleClient(c)} <span className="opacity-50 font-normal text-sm">{c.numero_client}</span>
                       </div>
                       <div className="text-sm opacity-75 truncate">
-                        {[[c.npa, c.ville].filter(Boolean).join(" "), emailAffichable(c.email), c.tel1].filter(Boolean).join(" · ")}
+                        {[c.rue, [c.npa, c.ville].filter(Boolean).join(" "), emailAffichable(c.email), c.tel1].filter(Boolean).join(" · ")}
                       </div>
                       {nbDocs > 0 && (
                         <div className="text-xs opacity-60">
