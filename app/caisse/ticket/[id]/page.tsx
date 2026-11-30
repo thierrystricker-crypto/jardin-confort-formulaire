@@ -254,7 +254,10 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
           <div key={`tc-${i}`}>
             <div className="t-sep" />
             <div className="t-centre t-fort t-petit">{p.sens === "remboursement" ? "TICKET CARTE — ANNULATION" : "TICKET CARTE"}</div>
-            <pre style={{ fontFamily: "'Courier New', monospace", fontSize: 10, lineHeight: 1.25, whiteSpace: "pre-wrap", margin: "2px 0 0" }}>{p.ticket_carte}</pre>
+            {/* Le terminal rend 40 colonnes (libellé à gauche, valeur à droite) : police monospace
+                ÉTROITE et ÉPAISSE (Courier New sort en pointillés sur la Star et déborde des 64 mm),
+                sans retour à la ligne — 40 × ~5,2 px ≈ 55 mm. Vu en réel le 30.11.2026. */}
+            <pre style={{ fontFamily: "Consolas, 'Lucida Console', monospace", fontSize: 9.5, fontWeight: 700, lineHeight: 1.3, whiteSpace: "pre", overflow: "hidden", margin: "2px 0 0", color: "#000" }}>{p.ticket_carte}</pre>
           </div>
         ))}
 
