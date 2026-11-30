@@ -29,7 +29,7 @@ const C_TXT_MUTED  = "#898781";
 const C_POSITIF    = "#0ca30c";
 const C_NEGATIF    = "#e66767";
 
-type Source = "app" | "shopify" | "total";
+type Source = "app" | "shopify" | "magasin" | "total";
 type Periode = "jour" | "semaine" | "mois" | "trimestre" | "semestre" | "annee" | "exercice";
 type Compare = "precedent" | "an_dernier";
 
@@ -381,7 +381,10 @@ const LIBELLES_PERIODE: Record<Periode, string> = {
 const LIBELLES_SOURCE: Record<Source, string> = {
   app: "Commandes formulaire",
   shopify: "Ventes Shopify",
-  total: "Les deux cumulées",
+  // Caisse boutique (C4) : tickets TKT, ventes à l'emporter seulement — les
+  // paiements fiche (acomptes/soldes de commandes CMD-) sont HORS CA.
+  magasin: "Caisse boutique",
+  total: "Tout cumulé",
 };
 
 export default function StatistiquesPage() {
@@ -590,7 +593,7 @@ export default function StatistiquesPage() {
         </div>
 
         {/* ─── Avertissements de fraîcheur / périmètre ─── */}
-        {retardShopify && source !== "app" && (
+        {retardShopify && (source === "shopify" || source === "total") && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>
@@ -610,7 +613,7 @@ export default function StatistiquesPage() {
             {syncMessage}
           </div>
         )}
-        {source !== "shopify" && donnees?.meta?.app_premiere_commande && bornesRef &&
+        {(source === "app" || source === "total") && donnees?.meta?.app_premiere_commande && bornesRef &&
           new Date(bornesRef.dfrom) < new Date(donnees.meta.app_premiere_commande) && (
           <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">
             {source === "app" ? (
@@ -625,6 +628,15 @@ export default function StatistiquesPage() {
               </button>{" "}
               pour un comparatif annuel à périmètre constant.</>
             )}
+          </div>
+        )}
+
+        {source === "magasin" && (
+          <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">
+            ℹ Caisse boutique : tickets de la nouvelle caisse (ventes à l&apos;emporter, retours en négatif).
+            Les paiements fiche (acomptes et soldes de commandes CMD-) n&apos;y sont pas : ils sont déjà comptés dans la commande.
+            Les ventes boutique passées par ConnectPOS sont dans « Ventes Shopify » : un comparatif avec une période
+            antérieure à la mise en service de la caisse n&apos;a pas de base.
           </div>
         )}
 
@@ -720,7 +732,7 @@ export default function StatistiquesPage() {
                   sous={
                     source === "shopify"
                       ? "Indisponible : les commandes Shopify ne portent pas de conseiller"
-                      : `Commandes du formulaire · écart vs ${donnees.bornes.precedent.libelle}`
+                      : `${source === "magasin" ? "Tickets caisse par vendeur" : source === "total" ? "Formulaire + caisse (hors Shopify)" : "Commandes du formulaire"} · écart vs ${donnees.bornes.precedent.libelle}`
                   }
                   actions={source !== "shopify" ? <BoutonTableau actif={tabConseillers} onClick={() => setTabConseillers(v => !v)} /> : undefined}
                 >

@@ -2,14 +2,18 @@
 //
 // Alimente /dashboard/statistiques.
 //
-// GET /api/stats/dashboard?source=app|shopify|total
+// GET /api/stats/dashboard?source=app|shopify|magasin|total
 //                         &periode=jour|semaine|mois|trimestre|semestre|annee|exercice
 //                         &ancre=YYYY-MM-DD        (défaut : aujourd'hui)
 //                         &prorata=1|0             (défaut : 1)
 //
 // Deux sources qui ne se recoupent pas :
 //   app     → commandes saisies dans le formulaire (depuis mai 2026, avec conseiller)
-//   shopify → commandes Shopify (depuis 2021, web + caisse, sans conseiller)
+//   shopify → commandes Shopify (depuis 2021, web + caisse ConnectPOS, sans conseiller)
+//   magasin → tickets de la caisse boutique (C4, 30.11.2026) : ventes à
+//             l'emporter seulement, série TKT ; les paiements fiche (acomptes /
+//             soldes de commandes CMD-) sont HORS CA et n'y figurent pas.
+//             Conseiller = vendeur du ticket.
 //
 // Tout le calcul est fait en base (fonctions stats_*), en heure suisse.
 // Cette route se contente d'orchestrer les appels et d'aligner les séries
@@ -17,14 +21,15 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { conseillersConnus, correspondance } from "@/lib/stats-commerciaux";
 
 export const dynamic = "force-dynamic";
 
-type Source = "app" | "shopify" | "total";
+type Source = "app" | "shopify" | "magasin" | "total";
 type Periode = "jour" | "semaine" | "mois" | "trimestre" | "semestre" | "annee" | "exercice";
 
 const PERIODES: Periode[] = ["jour", "semaine", "mois", "trimestre", "semestre", "annee", "exercice"];
-const SOURCES: Source[] = ["app", "shopify", "total"];
+const SOURCES: Source[] = ["app", "shopify", "magasin", "total"];
 
 // Granularité de la courbe selon l'amplitude de la période
 function granularite(p: Periode): "day" | "week" | "month" {
@@ -81,6 +86,50 @@ function buckets(from: string, to: string, pas: "day" | "week" | "month"): strin
   return out;
 }
 
+type LigneComBrute = { commercial: string; ca: unknown; nb_commandes: unknown; nb_articles: unknown; panier_moyen?: unknown };
+
+/** Additionne des lignes par conseiller (même prénom = même personne) et recalcule le panier moyen. */
+function fusionnerCommerciaux(lignes: LigneComBrute[]): LigneComBrute[] {
+  const parNom = new Map<string, { commercial: string; ca: number; nb_commandes: number; nb_articles: number }>();
+  for (const l of lignes) {
+    const c = parNom.get(l.commercial) ?? { commercial: l.commercial, ca: 0, nb_commandes: 0, nb_articles: 0 };
+    c.ca += num(l.ca);
+    c.nb_commandes += num(l.nb_commandes);
+    c.nb_articles += num(l.nb_articles);
+    parNom.set(l.commercial, c);
+  }
+  return Array.from(parNom.values())
+    .map(c => ({ ...c, ca: Math.round(c.ca * 100) / 100, panier_moyen: c.nb_commandes ? Math.round((c.ca / c.nb_commandes) * 100) / 100 : 0 }))
+    .sort((a, b) => b.ca - a.ca);
+}
+
+/**
+ * Conseillers de la caisse boutique : tickets de la vue ventes (source magasin),
+ * agrégés par vendeur. Lecture paginée : PostgREST tronque à 1000 lignes sans le dire.
+ */
+async function commerciauxMagasin(from: string, to: string, versNom: (prenom: string) => string): Promise<LigneComBrute[]> {
+  const lignes: LigneComBrute[] = [];
+  const PAGE = 1000;
+  for (let page = 0; page < 50; page++) {
+    const { data, error } = await supabaseAdmin
+      .from("ventes")
+      .select("vente_id, commercial, ca, nb_articles")
+      .eq("source", "magasin")
+      .gte("date_vente", from)
+      .lt("date_vente", to)
+      .order("vente_id", { ascending: true })
+      .range(page * PAGE, page * PAGE + PAGE - 1);
+    if (error) throw new Error("ventes (magasin): " + error.message);
+    const rows = (data || []) as { vente_id: number; commercial: string | null; ca: unknown; nb_articles: unknown }[];
+    for (const r of rows) {
+      const prenom = (r.commercial || "").trim();
+      lignes.push({ commercial: prenom ? versNom(prenom) : "— Non assigné", ca: r.ca, nb_commandes: 1, nb_articles: r.nb_articles });
+    }
+    if (rows.length < PAGE) break;
+  }
+  return fusionnerCommerciaux(lignes);
+}
+
 export async function GET(request: NextRequest) {
   try {
     const sp = new URL(request.url).searchParams;
@@ -118,15 +167,28 @@ export async function GET(request: NextRequest) {
     // ─── 2) Tous les agrégats en parallèle ───
     const scopes = ["courant", "precedent", "an_dernier"] as const;
 
-    // Le détail par conseiller n'existe que côté app : inutile d'interroger
-    // la base quand la source est Shopify.
+    // Le détail par conseiller n'existe que côté app (stats_commerciaux) et
+    // caisse (vendeur du ticket) : inutile d'interroger la base pour Shopify.
+    // « total » = formulaire + caisse ; la caisse est agrégée ici, à partir de
+    // la vue ventes (stats_commerciaux ne lit que la source app).
+    const commerciauxApp = (from: string, to: string) =>
+      supabaseAdmin.rpc("stats_commerciaux", { p_from: from, p_to: to }).then(r => (r.data || []) as unknown[]);
+    // Prénom de caisse → nom complet du formulaire (une ligne par personne).
+    const versNomPromise = source === "app" || source === "shopify"
+      ? null
+      : conseillersConnus(supabaseAdmin).then(correspondance);
+    const commerciauxPeriode = async (from: string, to: string): Promise<unknown[]> => {
+      if (source === "app") return commerciauxApp(from, to);
+      const versNom = (await versNomPromise) ?? ((p: string) => p);
+      if (source === "magasin") return commerciauxMagasin(from, to, versNom);
+      const [a, m] = await Promise.all([commerciauxApp(from, to), commerciauxMagasin(from, to, versNom)]);
+      return fusionnerCommerciaux([...(a as LigneComBrute[]), ...m]);
+    };
     const commerciauxPromise = source === "shopify"
       ? Promise.resolve<[unknown[], unknown[]]>([[], []])
       : Promise.all([
-          supabaseAdmin.rpc("stats_commerciaux", { p_from: bornes.courant.dfrom, p_to: bornes.courant.dto })
-            .then(r => (r.data || []) as unknown[]),
-          supabaseAdmin.rpc("stats_commerciaux", { p_from: bornes.precedent.dfrom, p_to: bornes.precedent.dto })
-            .then(r => (r.data || []) as unknown[]),
+          commerciauxPeriode(bornes.courant.dfrom, bornes.courant.dto),
+          commerciauxPeriode(bornes.precedent.dfrom, bornes.precedent.dto),
         ]);
 
     const [totauxRes, serieRes, commerciauxRes, articlesRes, marquesRes, metaRes] = await Promise.all([

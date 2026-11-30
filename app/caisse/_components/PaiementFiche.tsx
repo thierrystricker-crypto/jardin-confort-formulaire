@@ -159,7 +159,7 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
             autoFocus
             value={saisie}
             onChange={(e) => setSaisie(e.target.value)}
-            placeholder="Scanne un QR de la commande, ou tape CMD-… / le nom du client"
+            placeholder="Scanne un QR de la commande, ou tape le numéro (80666) / le nom du client"
             className="flex-1 h-14 rounded-xl bg-[#1f2125] border border-[#3a3d42] px-4 text-xl outline-none focus:border-[#2B8AD1]"
           />
           <button type="submit" disabled={charge || !saisie.trim()} className="px-5 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-40">

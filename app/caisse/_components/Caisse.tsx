@@ -5,6 +5,10 @@
 //   tickets en attente · rappel d'un ticket pour retour / annulation ·
 //   écran de fin de vente et impression · verrouillage (bouton 🔒,
 //   5 minutes d'inactivité, après impression du ticket).
+// C4 (30.11.2026) : session de caisse partagée par tous les postes. Tant
+// qu'elle n'est pas ouverte (fond 1 200.–), aucune vente : écran bloquant.
+// Bouton « 🗄 Caisse » : contrôle, dépôt coffre, apport, sortie, tiroir
+// (poste comptoir seulement), fermeture avec rapport Z.
 // Le panier en cours est gardé sur le poste (localStorage) : un verrouillage
 // ne le perd jamais ; un autre vendeur se voit proposer de le reprendre ou de
 // le mettre en attente.
@@ -18,6 +22,7 @@ import Encaissement, { type PaiementSaisi } from "./Encaissement";
 import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
 import PaiementFiche from "./PaiementFiche";
 import DetailArticle from "./DetailArticle";
+import GestionCaisse, { type SessionCaisseFermee, type SessionCaisseOuverte } from "./GestionCaisse";
 import { CANAL_AFFICHEUR, afficheurAuto, etatPanier, ouvrirAfficheur, reglerAfficheurAuto, type EtatAfficheur, type MessageAfficheur, type SuiviPaiement } from "./afficheur";
 import {
   CLE_DERNIER_TICKET,
@@ -111,6 +116,11 @@ export default function Caisse() {
   const [avis, setAvis] = useState<Record<string, string>>({});
   const [info, setInfo] = useState("");
   const derniereActivite = useRef(Date.now());
+  // Session de caisse (C4) : null = pas encore chargée.
+  const [caisse, setCaisse] = useState<{ ouverte: SessionCaisseOuverte | null; derniere_fermee: SessionCaisseFermee | null } | null>(null);
+  const [gestion, setGestion] = useState(false);
+  const [ouvertureEnvoi, setOuvertureEnvoi] = useState(false);
+  const [ouvertureErreur, setOuvertureErreur] = useState("");
 
   const totaux = useMemo(() => calculerTotaux(panier.lignes, panier.rabais), [panier]);
 
@@ -149,11 +159,52 @@ export default function Caisse() {
   const verrouiller = useCallback(async () => {
     setSession(null);
     setEncaisser(false);
+    setGestion(false);
     try {
       await fetch("/api/caisse/session", { method: "DELETE" });
       await chargerSession();
     } catch { /* ignore */ }
   }, [chargerSession]);
+
+  // ── Session de caisse (C4) ──
+  const chargerCaisse = useCallback(async () => {
+    try {
+      const res = await fetch("/api/caisse/session-caisse", { cache: "no-store" });
+      const json = await res.json();
+      if (res.ok) setCaisse({ ouverte: json.ouverte ?? null, derniere_fermee: json.derniere_fermee ?? null });
+      else if (res.status !== 401) setInfo(json.error || "Session de caisse illisible");
+    } catch {
+      setInfo("Connexion impossible : état de la caisse inconnu.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (session) void chargerCaisse();
+    else setCaisse(null);
+  }, [session, chargerCaisse]);
+
+  async function ouvrirCaisse() {
+    if (ouvertureEnvoi) return;
+    setOuvertureEnvoi(true);
+    setOuvertureErreur("");
+    try {
+      const res = await fetch("/api/caisse/session-caisse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ouvrir" }),
+      });
+      const json = await res.json().catch(() => ({ error: `Réponse inattendue (HTTP ${res.status})` }));
+      if (res.status === 401) return void verrouiller();
+      // Déjà ouverte par un autre poste entre-temps : on relit, c'est bon.
+      if (!res.ok && json.code !== "CAISSE_DEJA_OUVERTE") return setOuvertureErreur(json.error || "Erreur");
+      await chargerCaisse();
+      setInfo("Caisse ouverte — fond de CHF 1'200.00.");
+    } catch (e) {
+      setOuvertureErreur(`Connexion impossible : ${(e as Error).message}`);
+    } finally {
+      setOuvertureEnvoi(false);
+    }
+  }
 
   // ── Inactivité : 5 minutes sans geste → verrouillage (le panier est gardé) ──
   useEffect(() => {
@@ -374,6 +425,9 @@ export default function Caisse() {
       }
       if (!res.ok) {
         setErreur(json.error || "Erreur d'enregistrement");
+        // Caisse fermée entre-temps (fermeture depuis un autre poste, migration) :
+        // on relit son état, l'écran d'ouverture prend le relais.
+        if (json.code === "CAISSE_NON_OUVERTE") void chargerCaisse();
         return;
       }
       const cash = paiements.find((p) => p.moyen === "cash" && p.recu_cts);
@@ -545,6 +599,14 @@ export default function Caisse() {
           🖨 Dernier ticket (F9)
         </button>
         <a href="/caisse/tickets" className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">Derniers tickets</a>
+        <button
+          onClick={() => { void chargerCaisse(); setGestion(true); }}
+          disabled={!caisse?.ouverte}
+          className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c] disabled:opacity-40"
+          title="Contrôle de caisse, dépôt coffre, apport, sortie, tiroir, fermeture"
+        >
+          🗄 Caisse
+        </button>
         {session.admin && <a href="/caisse/vendeurs" className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">Vendeurs</a>}
         <button onClick={() => void verrouiller()} className="px-3 py-1.5 rounded-lg bg-[#c0392b] font-semibold">🔒 Verrouiller</button>
       </header>
@@ -591,6 +653,49 @@ export default function Caisse() {
           onFermer={() => { setEncaisser(false); setSuiviPaiement(null); setFocusSignal((n) => n + 1); }}
           onSuivi={setSuiviPaiement}
         />
+      )}
+
+      {gestion && caisse?.ouverte && (
+        <GestionCaisse
+          vendeur={{ prenom: session.prenom, admin: session.admin }}
+          ouverte={caisse.ouverte}
+          derniereFermee={caisse.derniere_fermee}
+          serieTest={etat.serie === "TEST"}
+          onFermer={() => { setGestion(false); setFocusSignal((n) => n + 1); }}
+          onRecharger={chargerCaisse}
+          onVerrouille={() => void verrouiller()}
+          onInfo={setInfo}
+        />
+      )}
+
+      {caisse && !caisse.ouverte && (
+        // Caisse non ouverte : AUCUNE vente possible (décision C4). Écran bloquant.
+        <div className="fixed inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#2a2d31] rounded-2xl p-6 flex flex-col gap-4 text-center">
+            <div className="text-2xl font-semibold">🗄 Caisse non ouverte</div>
+            <div className="opacity-80">
+              Vérifie que le fond de <span className="font-semibold">CHF 1&apos;200.00</span> est dans le tiroir, puis ouvre la caisse.
+              Elle reste ouverte pour tous les postes jusqu&apos;à la prochaine fermeture.
+            </div>
+            {caisse.derniere_fermee && (
+              <div className="text-sm opacity-60">
+                Dernière fermeture : {new Date(caisse.derniere_fermee.fermee_at).toLocaleString("fr-CH", { timeZone: "Europe/Zurich", dateStyle: "short", timeStyle: "short" })}
+                {caisse.derniere_fermee.fermee_par_prenom ? ` par ${caisse.derniere_fermee.fermee_par_prenom}` : ""}
+              </div>
+            )}
+            <button onClick={() => void ouvrirCaisse()} disabled={ouvertureEnvoi} className="h-16 rounded-xl bg-[#2B8AD1] text-xl font-bold disabled:opacity-50">
+              {ouvertureEnvoi ? "Ouverture…" : "Ouvrir la caisse — fond 1'200.–"}
+            </button>
+            {ouvertureErreur && <div className="text-sm text-[#ff8a8a]">⚠ {ouvertureErreur}</div>}
+            <div className="grid grid-cols-2 gap-2">
+              <a href="/caisse/tickets" className="h-11 rounded-xl bg-[#1f2125] flex items-center justify-center">Derniers tickets</a>
+              <button onClick={() => void verrouiller()} className="h-11 rounded-xl bg-[#c0392b] font-semibold">🔒 Verrouiller</button>
+            </div>
+            {session.admin && (
+              <a href="/caisse/journal" className="text-sm underline opacity-70">📒 Journal de caisse</a>
+            )}
+          </div>
+        </div>
       )}
 
       {fin && (

@@ -333,6 +333,17 @@ const MESSAGES_RPC: Record<string, string> = {
   TRANCHE_INVALIDE: "Choisir acompte ou solde.",
   COMMANDE_INVALIDE: "Commande introuvable, ou ce n'est pas une commande CMD-.",
   REMBOURSEMENT_FICHE_SANS_TICKET: "Un paiement fiche ne se rembourse que depuis son ticket (Derniers tickets → Retour / annuler).",
+  // Sessions de caisse (C4, migration 039)
+  CAISSE_NON_OUVERTE: "La caisse n'est pas ouverte : ouvre-la (fond 1 200.–) avant d'encaisser.",
+  CAISSE_DEJA_OUVERTE: "La caisse est déjà ouverte (sur ce poste ou un autre).",
+  COMMENTAIRE_OBLIGATOIRE: "Écart de plus de 5.– : un commentaire est obligatoire pour fermer.",
+  COUPURE_INCONNUE: "Comptage invalide : coupure inconnue.",
+  COMPTAGE_INVALIDE: "Comptage invalide : nombres entiers positifs uniquement.",
+  MOTIF_OBLIGATOIRE: "Un motif est obligatoire.",
+  MONTANT_INVALIDE: "Montant invalide.",
+  MOUVEMENT_INVALIDE: "Mouvement de caisse invalide.",
+  SESSION_INCONNUE: "Session de caisse introuvable.",
+  VENDEUR_INCONNU: "Vendeur inconnu ou désactivé : déverrouille à nouveau la caisse.",
 };
 
 /** Extrait le code (« TOTAL_DIFFERENT (base …) » → TOTAL_DIFFERENT) et son message. */
