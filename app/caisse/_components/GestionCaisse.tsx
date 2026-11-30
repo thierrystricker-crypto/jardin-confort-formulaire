@@ -34,6 +34,7 @@ import {
   type MouvementType,
 } from "@/lib/caisse-tiroir";
 import Comptage from "./Comptage";
+import RelaisPoste from "./RelaisPoste";
 import { useChampSansMemoire } from "./champ";
 
 export type SessionCaisseOuverte = { id: number; ouverte_at: string; ouverte_par_prenom: string | null; fond_cts: number };
@@ -317,6 +318,8 @@ export default function GestionCaisse({ vendeur, ouverte, derniereFermee, serieT
                 <span>{poste} — {comptoir ? "poste comptoir (tiroir)" : "pas de tiroir sur ce poste"}</span>
               )}
             </div>
+
+            <RelaisPoste admin={vendeur.admin} serieTest={serieTest} />
           </>
         )}
 

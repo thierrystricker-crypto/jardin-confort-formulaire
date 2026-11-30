@@ -4,14 +4,18 @@
 //   - total > 0 : cash (montant reçu → rendu) ou carte, en une ou plusieurs parts ;
 //   - total < 0 : remboursement cash ou carte ;
 //   - total = 0 (échange à prix égal) : simple validation.
-// La carte passe par un terminal EXTERNE (mobile, ou fixe via CashFlow) : le
-// vendeur y saisit le montant puis confirme ici, comme avec ConnectPOS. Le relais
-// local (chantier C2) pilotera le terminal directement.
+// La carte passe :
+//   - par le terminal FIXE PILOTÉ (C2) quand le relais est jumelé sur ce poste :
+//     le montant part tout seul au terminal, le résultat revient tout seul ;
+//   - sinon par un terminal EXTERNE (mobile, ou fixe en secours) : le vendeur y
+//     saisit le montant puis confirme ici, comme avec ConnectPOS.
 // Le montant envoyé à la base est celui affiché ; elle le recalcule et refuse
 // tout écart (TOTAL_DIFFERENT).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { chfVersCts, ctsVersChf } from "@/lib/caisse";
+import { nomPoste } from "@/lib/caisse-tiroir";
+import { LIBELLE_ETAPE, appelRelais, relaisActif, type OperationRelais } from "@/lib/terminal-relais";
 import type { SuiviPaiement } from "./afficheur";
 
 export type PaiementSaisi = {
@@ -21,11 +25,14 @@ export type PaiementSaisi = {
   recu_cts?: number | null;
   appareil?: "mobile" | "fixe" | null;   // carte : terminal utilisé
   reference?: string | null;             // carte : n° de transaction saisi (facultatif)
+  terminal?: "pilote" | null;            // carte : terminal fixe piloté par le relais (C2)
+  operation_id?: string | null;          // carte pilotée : opération du relais (vérifiée par le serveur)
 };
 
 
 type Props = {
   totalCts: number;
+  idTicket: string | null; // uuid du ticket, connu avant l'encaissement : il relie l'opération terminal au ticket
   carteDisponible: boolean;
   envoi: boolean;
   erreur: string;
@@ -39,7 +46,7 @@ type Props = {
 // saisie puis validée ; le ticket part à la base quand le reste tombe à zéro.
 // 🔴 Dès qu'une part CARTE est acceptée, l'argent est débité : la fenêtre ne se
 // ferme plus tant que l'encaissement n'est pas terminé (sinon : débit sans ticket).
-export default function Encaissement({ totalCts, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, serieTest }: Props) {
+export default function Encaissement({ totalCts, idTicket, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, serieTest }: Props) {
   const remboursement = totalCts < 0;
   const montant = Math.abs(totalCts);
   const [parts, setParts] = useState<PaiementSaisi[]>([]);
@@ -47,11 +54,15 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
   const [montantPart, setMontantPart] = useState("");
   const [moyen, setMoyen] = useState<"cash" | "carte" | null>(totalCts === 0 ? "cash" : null);
   const [recu, setRecu] = useState("");
+  const [piloteOccupe, setPiloteOccupe] = useState(false); // paiement en cours au terminal fixe
+  const [manuel, setManuel] = useState(false);             // saisie manuelle (terminal mobile, ou secours)
+  // Fenêtre montée sur un clic, jamais au rendu serveur : le localStorage est lisible ici.
+  const [pilote] = useState(() => relaisActif(serieTest));
 
   const deja = parts.reduce((s, p) => s + p.montant_cts, 0);
   const reste = montant - deja;
   const carteDebitee = parts.some((p) => p.moyen === "carte");
-  const fermable = !envoi && !carteDebitee;
+  const fermable = !envoi && !carteDebitee && !piloteOccupe;
 
   // Montant de la part en cours : le reste, sauf saisie d'une part plus petite.
   const saisiePart = partage && montantPart.trim() ? chfVersCts(montantPart) : null;
@@ -83,6 +94,7 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
     const toutes = [...parts, p];
     setParts(toutes);
     setMoyen(null);
+    setManuel(false);
     setRecu("");
     setMontantPart("");
     if (montant - toutes.reduce((s, x) => s + x.montant_cts, 0) === 0) onValider(toutes);
@@ -199,12 +211,28 @@ export default function Encaissement({ totalCts, carteDisponible, envoi, erreur,
           </div>
         )}
 
-        {moyen === "carte" && (
+        {moyen === "carte" && pilote && !remboursement && !manuel && (
+          <TerminalPilote
+            idTicket={idTicket}
+            position={parts.length + 1}
+            montantCts={partCts}
+            serieTest={serieTest}
+            onOccupe={setPiloteOccupe}
+            onAnnule={() => setMoyen(null)}
+            onManuel={() => setManuel(true)}
+            onAccepte={(operationId) =>
+              ajouterPart({ moyen: "carte", sens, montant_cts: partCts, appareil: "fixe", terminal: "pilote", operation_id: operationId, reference: null })
+            }
+          />
+        )}
+
+        {moyen === "carte" && (!pilote || remboursement || manuel) && (
           <TerminalExterne
             montantCts={remboursement ? montant : partCts}
             remboursement={remboursement}
             serieTest={serieTest}
-            onAnnule={() => setMoyen(null)}
+            onAnnule={() => { setMoyen(null); setManuel(false); }}
+            secours={pilote}
             onAccepte={(appareil, reference) =>
               remboursement
                 ? onValider([{ moyen: "carte", sens, montant_cts: montant, appareil, reference: reference || null }])
@@ -257,12 +285,14 @@ function TerminalExterne({
   montantCts,
   remboursement,
   serieTest,
+  secours,
   onAccepte,
   onAnnule,
 }: {
   montantCts: number;
   remboursement: boolean;
   serieTest: boolean;
+  secours: boolean; // le relais est jumelé : la saisie manuelle au terminal fixe n'est qu'un secours
   onAccepte: (appareil: AppareilTerminal, reference: string) => void;
   onAnnule: () => void;
 }) {
@@ -278,6 +308,9 @@ function TerminalExterne({
   return (
     <div className="rounded-xl border border-[#2B8AD1] p-4 flex flex-col gap-3">
       {serieTest && <div className="text-xs uppercase tracking-wide text-[#f4c27a] text-center">Série TEST — ticket non valable, aucun paiement réel enregistré</div>}
+      {secours && !remboursement && (
+        <div className="text-xs text-[#f4c27a] text-center">Saisie manuelle : terminal mobile, ou terminal fixe en SECOURS si le relais ne répond pas.</div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         {(["mobile", "fixe"] as const).map((a) => (
           <button
@@ -285,7 +318,7 @@ function TerminalExterne({
             onClick={() => choisir(a)}
             className={`h-11 rounded-lg font-semibold ${appareil === a ? "bg-[#2B8AD1]" : "bg-[#1f2125]"}`}
           >
-            {a === "mobile" ? "📱 Terminal mobile" : "🖥 Terminal fixe (CashFlow)"}
+            {a === "mobile" ? "📱 Terminal mobile" : "🖥 Terminal fixe (manuel)"}
           </button>
         ))}
       </div>
@@ -294,7 +327,7 @@ function TerminalExterne({
           ? <>Fais le <b>remboursement de {montant}</b> sur le terminal {appareil === "mobile" ? "mobile" : "fixe"}.</>
           : appareil === "mobile"
             ? <>Saisis <b>{montant}</b> sur le terminal mobile et fais payer le client.</>
-            : <>Tape <b>{montant}</b> dans CashFlow pour lancer le terminal fixe.</>}
+            : <>Saisis <b>{montant}</b> sur le terminal fixe et fais payer le client.</>}
       </div>
       <input
         value={reference}
@@ -312,6 +345,235 @@ function TerminalExterne({
         </button>
         <button onClick={onAnnule} className="h-14 px-4 rounded-xl bg-[#c0392b] font-semibold">✕ Refusé / annulé</button>
       </div>
+    </div>
+  );
+}
+
+// ── Terminal fixe PILOTÉ (C2) ────────────────────────────────────────────────
+// Le montant part au terminal par le relais local ; le résultat revient tout seul.
+// 🔴 Ordre imposé : l'autorisation est ENREGISTRÉE EN BASE avant que la caisse
+// demande la validation au terminal. Si l'enregistrement échoue, la caisse refuse
+// la validation : rien n'est débité. Sans décision, le relais refuse lui-même.
+type PhasePilote = "pret" | "envoi" | "suivi" | "enregistrement" | "incertain";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function TerminalPilote({
+  idTicket,
+  position,
+  montantCts,
+  serieTest,
+  onAccepte,
+  onAnnule,
+  onManuel,
+  onOccupe,
+}: {
+  idTicket: string | null;
+  position: number;
+  montantCts: number;
+  serieTest: boolean;
+  onAccepte: (operationId: string) => void;
+  onAnnule: () => void;
+  onManuel: () => void;
+  onOccupe: (occupe: boolean) => void;
+}) {
+  const [phase, setPhase] = useState<PhasePilote>("pret");
+  const [op, setOp] = useState<OperationRelais | null>(null);
+  const [erreur, setErreur] = useState("");
+  const [avis, setAvis] = useState("");
+  const actif = useRef(true);
+
+  useEffect(() => {
+    actif.current = true;
+    return () => { actif.current = false; };
+  }, []);
+  const occupe = phase === "envoi" || phase === "suivi" || phase === "enregistrement";
+  useEffect(() => { onOccupe(occupe); }, [occupe, onOccupe]);
+  useEffect(() => () => onOccupe(false), [onOccupe]);
+
+  async function journal(evt: string, o: OperationRelais, extra: Record<string, unknown> = {}): Promise<string | null> {
+    try {
+      const res = await fetch("/api/caisse/terminal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evt, operation_id: o.id, type: o.type, vente_id: idTicket, position,
+          montant_cts: o.auth?.montant_cts || o.montant_cts, auth: o.auth, ticket: o.ticket, poste: nomPoste(), ...extra,
+        }),
+      });
+      if (res.ok) return null;
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      return j.error || `HTTP ${res.status}`;
+    } catch (e) {
+      return (e as Error).message || "connexion impossible";
+    }
+  }
+
+  async function lancer() {
+    if (!idTicket || occupe) return;
+    setErreur("");
+    setAvis("");
+    setOp(null);
+    setPhase("envoi");
+    const cle = `${idTicket}:${position}:${Math.random().toString(36).slice(2, 10)}`;
+    let o: OperationRelais;
+    try {
+      const r = await appelRelais<{ operation: OperationRelais }>("/debit", { methode: "POST", corps: { montant_cts: montantCts, cle } });
+      o = r.operation;
+    } catch (e) {
+      setErreur((e as Error).message);
+      setPhase("pret");
+      return;
+    }
+    setOp(o);
+    setPhase("suivi");
+    await suivre(o.id);
+  }
+
+  async function suivre(id: string) {
+    let authTraitee = false;
+    let echecs = 0;
+    while (actif.current) {
+      let o: OperationRelais;
+      try {
+        o = (await appelRelais<{ operation: OperationRelais }>(`/operation/${id}`)).operation;
+        echecs = 0;
+        setAvis("");
+      } catch {
+        echecs += 1;
+        setAvis(echecs > 3 ? "Relais momentanément injoignable… (le terminal, lui, continue)" : "");
+        await sleep(1000);
+        continue;
+      }
+      setOp(o);
+      if (o.etape === "auth" && !authTraitee) {
+        authTraitee = true;
+        const err = await journal("auth", o);
+        const decision = err ? "refuser" : "valider";
+        if (err) setErreur(`Paiement NON enregistré en base (${err}) : refusé au terminal, rien n'est débité.`);
+        try {
+          await appelRelais(`/operation/${id}/${decision}`, { methode: "POST", corps: {} });
+        } catch {
+          // Sans décision, le relais refuse lui-même dans le délai : rien n'est débité.
+        }
+      }
+      if (o.finale) return terminer(o);
+      await sleep(500);
+    }
+  }
+
+  async function terminer(o: OperationRelais) {
+    if (o.etape === "valide") {
+      setPhase("enregistrement");
+      return enregistrerValide(o);
+    }
+    if (o.etape === "a_verifier" || (o.etape === "erreur" && o.auth)) {
+      await journal("a_verifier", o, { engage_cts: o.fin?.engage_cts ?? null });
+      setPhase("incertain");
+      return;
+    }
+    if (o.etape === "refuse_caisse" && o.auth) await journal("refuse_caisse", o, { engage_cts: 0 });
+    setPhase("pret");
+  }
+
+  async function enregistrerValide(o: OperationRelais) {
+    for (let i = 0; i < 3; i++) {
+      const err = await journal("valide", o, { engage_cts: o.fin?.engage_cts ?? null });
+      if (!err) {
+        setPhase("pret");
+        onAccepte(o.id);
+        return;
+      }
+      setErreur(`Paiement ACCEPTÉ au terminal, mais pas encore enregistré : ${err}`);
+      await sleep(1500);
+    }
+  }
+
+  async function abandonner() {
+    if (!op) return;
+    try {
+      await appelRelais(`/operation/${op.id}/abandon`, { methode: "POST", corps: {} });
+    } catch (e) {
+      setErreur((e as Error).message);
+    }
+  }
+
+  const montant = `CHF ${ctsVersChf(montantCts)}`;
+  const dernierMessage = op?.messages.length ? op.messages[op.messages.length - 1].texte : "";
+  const peutAbandonner = phase === "suivi" && op && ["en_file", "demarrage", "attente_carte"].includes(op.etape);
+
+  return (
+    <div className="rounded-xl border border-[#2B8AD1] p-4 flex flex-col gap-3">
+      {serieTest && (
+        <div className="text-xs uppercase tracking-wide text-[#ff8a8a] text-center font-bold">
+          Série TEST — essai RÉEL au terminal : la carte est vraiment débitée (annule-la ensuite)
+        </div>
+      )}
+      <div className="text-center text-sm opacity-80">🖥 Terminal fixe — piloté par la caisse</div>
+
+      {phase === "pret" && (
+        <>
+          <button
+            onClick={() => void lancer()}
+            disabled={!idTicket}
+            className="h-16 rounded-xl bg-[#2B8AD1] font-bold text-xl disabled:opacity-40"
+          >
+            Envoyer {montant} au terminal
+          </button>
+          {op && op.finale && op.etape !== "valide" && (
+            <div className="text-center text-[#f4c27a]">
+              {LIBELLE_ETAPE[op.etape]}
+              {op.erreur?.message ? ` (${op.erreur.code ? op.erreur.code + " — " : ""}${op.erreur.message})` : ""}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={onManuel} className="h-11 rounded-lg bg-[#1f2125] text-sm">📱 Terminal mobile / saisie manuelle</button>
+            <button onClick={onAnnule} className="h-11 rounded-lg bg-[#1f2125] text-sm">← Autre moyen</button>
+          </div>
+        </>
+      )}
+
+      {(phase === "envoi" || phase === "suivi") && (
+        <>
+          <div className="text-center text-2xl font-bold">{montant}</div>
+          <div className="text-center text-lg">{op ? LIBELLE_ETAPE[op.etape] : "Envoi au terminal…"}</div>
+          {dernierMessage && <div className="text-center text-sm opacity-80">Terminal : {dernierMessage}</div>}
+          {avis && <div className="text-center text-xs text-[#f4c27a]">{avis}</div>}
+          {peutAbandonner && (
+            <button onClick={() => void abandonner()} className="h-12 rounded-xl bg-[#c0392b] font-semibold">
+              ✕ Abandonner le paiement
+            </button>
+          )}
+        </>
+      )}
+
+      {phase === "enregistrement" && op && (
+        <>
+          <div className="text-center text-lg text-[#7fd18b]">✅ Paiement accepté au terminal — enregistrement…</div>
+          <button onClick={() => void enregistrerValide(op)} className="h-12 rounded-xl bg-[#2C7E3F] font-semibold">
+            Réessayer l&apos;enregistrement
+          </button>
+          <div className="text-xs text-[#f4c27a]">⚠ Le client a payé : ne quitte pas cet écran tant que ce n&apos;est pas enregistré.</div>
+        </>
+      )}
+
+      {phase === "incertain" && (
+        <>
+          <div className="text-center text-[#ff8a8a] font-semibold">
+            ⚠ Issue incertaine : regarde l&apos;écran du terminal.
+          </div>
+          <div className="text-sm opacity-90">
+            Si le terminal affiche le paiement comme <b>accepté</b>, confirme-le en saisie manuelle (terminal fixe) avec le
+            n° de transaction. Sinon, relance le paiement.
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={onManuel} className="h-11 rounded-lg bg-[#2C7E3F] text-sm font-semibold">Le terminal a débité → saisie manuelle</button>
+            <button onClick={() => setPhase("pret")} className="h-11 rounded-lg bg-[#1f2125] text-sm">Rien débité → réessayer</button>
+          </div>
+        </>
+      )}
+
+      {erreur && <div className="text-sm text-[#ff8a8a]">{erreur}</div>}
     </div>
   );
 }

@@ -649,6 +649,7 @@ export default function Caisse() {
       {encaisser && (
         <Encaissement
           totalCts={totaux.total_cts}
+          idTicket={idTicket}
           carteDisponible={true}
           serieTest={etat.serie === "TEST"}
           envoi={envoi}
