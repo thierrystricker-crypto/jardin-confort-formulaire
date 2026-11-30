@@ -21,6 +21,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { conseillersConnus, correspondance } from "@/lib/stats-commerciaux";
 
 export const dynamic = "force-dynamic";
 
@@ -106,7 +107,7 @@ function fusionnerCommerciaux(lignes: LigneComBrute[]): LigneComBrute[] {
  * Conseillers de la caisse boutique : tickets de la vue ventes (source magasin),
  * agrégés par vendeur. Lecture paginée : PostgREST tronque à 1000 lignes sans le dire.
  */
-async function commerciauxMagasin(from: string, to: string): Promise<LigneComBrute[]> {
+async function commerciauxMagasin(from: string, to: string, versNom: (prenom: string) => string): Promise<LigneComBrute[]> {
   const lignes: LigneComBrute[] = [];
   const PAGE = 1000;
   for (let page = 0; page < 50; page++) {
@@ -121,7 +122,8 @@ async function commerciauxMagasin(from: string, to: string): Promise<LigneComBru
     if (error) throw new Error("ventes (magasin): " + error.message);
     const rows = (data || []) as { vente_id: number; commercial: string | null; ca: unknown; nb_articles: unknown }[];
     for (const r of rows) {
-      lignes.push({ commercial: r.commercial || "— Non assigné", ca: r.ca, nb_commandes: 1, nb_articles: r.nb_articles });
+      const prenom = (r.commercial || "").trim();
+      lignes.push({ commercial: prenom ? versNom(prenom) : "— Non assigné", ca: r.ca, nb_commandes: 1, nb_articles: r.nb_articles });
     }
     if (rows.length < PAGE) break;
   }
@@ -171,10 +173,15 @@ export async function GET(request: NextRequest) {
     // la vue ventes (stats_commerciaux ne lit que la source app).
     const commerciauxApp = (from: string, to: string) =>
       supabaseAdmin.rpc("stats_commerciaux", { p_from: from, p_to: to }).then(r => (r.data || []) as unknown[]);
+    // Prénom de caisse → nom complet du formulaire (une ligne par personne).
+    const versNomPromise = source === "app" || source === "shopify"
+      ? null
+      : conseillersConnus(supabaseAdmin).then(correspondance);
     const commerciauxPeriode = async (from: string, to: string): Promise<unknown[]> => {
       if (source === "app") return commerciauxApp(from, to);
-      if (source === "magasin") return commerciauxMagasin(from, to);
-      const [a, m] = await Promise.all([commerciauxApp(from, to), commerciauxMagasin(from, to)]);
+      const versNom = (await versNomPromise) ?? ((p: string) => p);
+      if (source === "magasin") return commerciauxMagasin(from, to, versNom);
+      const [a, m] = await Promise.all([commerciauxApp(from, to), commerciauxMagasin(from, to, versNom)]);
       return fusionnerCommerciaux([...(a as LigneComBrute[]), ...m]);
     };
     const commerciauxPromise = source === "shopify"
