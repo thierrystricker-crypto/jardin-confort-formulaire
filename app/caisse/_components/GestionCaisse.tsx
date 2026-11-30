@@ -10,6 +10,8 @@
 // N'importe quel vendeur peut tout faire ici ; l'administrateur a en plus le
 // rapport provisoire, le journal et le réglage du poste.
 //
+// Bon à signer (comme avec CashFlow) : chaque dépôt coffre, sortie ou apport
+// imprime un bon avec les signatures (remis par / reçu par, bénéficiaire…).
 // Tiroir : la caisse ne pilote pas le tiroir directement. Sur le poste comptoir,
 // chaque mouvement imprime un petit bon sur l'imprimante des tickets, dont le
 // pilote ouvre le tiroir à chaque impression (réglage du pilote Star). Depuis un
@@ -53,10 +55,21 @@ type Ecart = { compte_cts: number; attendu_cts: number; ecart_cts: number };
 
 const MOTIFS_TIROIR = ["Faire de la monnaie", "Comptage", "Erreur de rendu", "Autre"];
 
-/** URL du bon imprimé sur le poste comptoir (le pilote de l'imprimante ouvre le tiroir). */
-function urlBon(type: MouvementType, vendeur: string, montantCts: number, motif: string, serieTest: boolean) {
-  const q = new URLSearchParams({ type, vendeur, montant: String(montantCts), motif, auto: "1" });
-  if (serieTest) q.set("test", "1");
+/**
+ * URL du bon de caisse. Sur le poste comptoir, il s'imprime tout seul (le pilote
+ * de l'imprimante ouvre le tiroir) ; ailleurs, il s'ouvre sans s'imprimer.
+ */
+function urlBon(args: {
+  type: MouvementType; vendeur: string; montantCts: number; motif: string; serieTest: boolean;
+  id?: unknown; session?: unknown; poste: string; auto: boolean;
+}) {
+  const q = new URLSearchParams({
+    type: args.type, vendeur: args.vendeur, montant: String(args.montantCts), motif: args.motif, poste: args.poste,
+  });
+  if (args.id) q.set("id", String(args.id));
+  if (args.session) q.set("session", String(args.session));
+  if (args.auto) q.set("auto", "1");
+  if (args.serieTest) q.set("test", "1");
   return `/caisse/bon?${q.toString()}`;
 }
 
@@ -143,10 +156,17 @@ export default function GestionCaisse({ vendeur, ouverte, derniereFermee, serieT
     if (cts === null || cts <= 0) return setErreur("Saisis un montant.");
     if (cts % 5 !== 0) return setErreur("Le montant doit être un multiple de 5 centimes.");
     if (type === "sortie" && !motif.trim()) return setErreur("Un motif est obligatoire pour une sortie.");
-    const fenetre = fenetreImpression();
+    // Bon à signer (comme avec CashFlow) : imprimé d'office au comptoir ; depuis
+    // un autre poste, il s'ouvre pour être imprimé si besoin.
+    const fenetre = window.open("about:blank", "_blank");
     const r = await appel({ action: "mouvement", type, montant_cts: cts, motif: motif.trim() || null, poste });
     if (!r) return fenetre?.close();
-    if (fenetre) fenetre.location.href = urlBon(type, vendeur.prenom, cts, motif.trim(), serieTest);
+    const m = r.mouvement as { id?: unknown; session_id?: unknown } | undefined;
+    const url = urlBon({
+      type, vendeur: vendeur.prenom, montantCts: cts, motif: motif.trim(), serieTest,
+      id: m?.id, session: m?.session_id, poste, auto: comptoir,
+    });
+    if (fenetre) fenetre.location.href = url;
     onInfo(`${LIBELLE_MOUVEMENT[type]} de CHF ${ctsVersChf(cts)} enregistré.`);
     onFermer();
   }
@@ -157,7 +177,12 @@ export default function GestionCaisse({ vendeur, ouverte, derniereFermee, serieT
     const fenetre = fenetreImpression();
     const r = await appel({ action: "mouvement", type: "tiroir", motif: motif.trim(), poste });
     if (!r) return fenetre?.close();
-    if (fenetre) fenetre.location.href = urlBon("tiroir", vendeur.prenom, 0, motif.trim(), serieTest);
+    const m = r.mouvement as { id?: unknown; session_id?: unknown } | undefined;
+    if (fenetre)
+      fenetre.location.href = urlBon({
+        type: "tiroir", vendeur: vendeur.prenom, montantCts: 0, motif: motif.trim(), serieTest,
+        id: m?.id, session: m?.session_id, poste, auto: true,
+      });
     onFermer();
   }
 
@@ -301,7 +326,9 @@ export default function GestionCaisse({ vendeur, ouverte, derniereFermee, serieT
               {vue === "depot_coffre" && "Espèces retirées du tiroir et montées au coffre (sans fermer la caisse)."}
               {vue === "apport" && "Espèces ajoutées dans le tiroir (monnaie, complément du fond…)."}
               {vue === "sortie" && "Espèces sorties du tiroir pour une dépense : le motif est obligatoire."}
-              {comptoir ? " Un bon s'imprime et le tiroir s'ouvre." : " Ce poste n'ouvre pas le tiroir."}
+              {comptoir
+                ? " Un bon à signer s'imprime et le tiroir s'ouvre."
+                : " Le bon à signer s'ouvre à l'écran (ce poste n'ouvre pas le tiroir)."}
             </div>
             <input
               {...champMontant}

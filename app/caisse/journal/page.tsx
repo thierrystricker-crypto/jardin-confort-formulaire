@@ -3,9 +3,11 @@
 // Journal de caisse — back-office (C4, 30.11.2026). Réservé à un administrateur
 // (caisse déverrouillée avec un code administrateur).
 //
-// Sessions fermées sur une période (date de fermeture), avec leur rapport figé :
-// totaux de la période, une ligne par session, réimpression du ticket Z, et
-// export CSV pour la comptable (sessions, paiements fiche, mouvements).
+// Par défaut : depuis la dernière ouverture (la session en cours, chiffres
+// provisoires calculés en direct) jusqu'à aujourd'hui. Avec des dates : les
+// sessions fermées sur la période (date de fermeture), rapport figé, plus la
+// session en cours. Totaux, une ligne par session, réimpression du ticket Z /
+// rapport X, export CSV pour la comptable (sessions, paiements fiche, mouvements).
 // 🔴 Séparation comptable : ventes à l'emporter = CA ; paiements fiche = hors CA.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -15,22 +17,37 @@ import { LIBELLE_MOUVEMENT, aujourdhuiZurich, dateHeureZurich, type RapportCaiss
 type SessionJournal = {
   id: number;
   serie: string;
-  statut: "fermee";
+  statut: "ouverte" | "fermee";
   ouverte_at: string;
   ouverte_par_prenom: string | null;
   fond_cts: number;
-  fermee_at: string;
+  fermee_at: string | null;
   fermee_par_prenom: string | null;
-  compte_cts: number;
-  attendu_cts: number;
-  ecart_cts: number;
+  compte_cts: number | null;
+  attendu_cts: number | null;
+  ecart_cts: number | null;
   commentaire: string | null;
-  depot_cts: number;
-  fond_reporte_cts: number;
+  depot_cts: number | null;
+  fond_reporte_cts: number | null;
   rapport: RapportCaisse;
 };
 
-type Ouverte = { id: number; serie: string; ouverte_at: string; ouverte_par_prenom: string | null; fond_cts: number };
+type Ouverte = { id: number; serie: string; ouverte_at: string; ouverte_par_prenom: string | null; fond_cts: number; rapport: RapportCaisse | null };
+
+/** La session en cours, mise au format d'une ligne du journal (chiffres provisoires). */
+function ligneEnCours(o: Ouverte): SessionJournal | null {
+  if (!o.rapport) return null;
+  return {
+    id: o.id, serie: o.serie, statut: "ouverte", ouverte_at: o.ouverte_at, ouverte_par_prenom: o.ouverte_par_prenom,
+    fond_cts: o.fond_cts, fermee_at: null, fermee_par_prenom: null, compte_cts: null,
+    attendu_cts: Number(o.rapport.especes.attendu_cts), ecart_cts: null, commentaire: null,
+    depot_cts: null, fond_reporte_cts: null, rapport: o.rapport,
+  };
+}
+
+function cts(v: number | null | undefined): string {
+  return v === null || v === undefined ? "—" : ctsVersChf(Number(v));
+}
 
 function canal(r: RapportCaisse, bloc: "emporter" | "fiche" | "total", c: string): number {
   const src = bloc === "total" ? r.total_par_canal : r[bloc].par_canal;
@@ -64,41 +81,59 @@ function telechargerCsv(nom: string, entetes: string[], lignes: (string | number
 }
 
 export default function JournalCaisse() {
-  const jour = aujourdhuiZurich();
-  const [du, setDu] = useState(`${jour.slice(0, 8)}01`);
-  const [au, setAu] = useState(jour);
+  const [du, setDu] = useState("");
+  const [au, setAu] = useState(() => aujourdhuiZurich());
+  // true = « depuis la dernière ouverture » : la période est posée par le serveur.
+  const [depuisOuverture, setDepuisOuverture] = useState(true);
   const [serie, setSerie] = useState<"" | "TKT" | "TEST">("");
-  const [sessions, setSessions] = useState<SessionJournal[]>([]);
+  const [fermees, setFermees] = useState<SessionJournal[]>([]);
   const [ouverte, setOuverte] = useState<Ouverte | null>(null);
   const [serieAffichee, setSerieAffichee] = useState("");
   const [erreur, setErreur] = useState("");
   const [chargement, setChargement] = useState(false);
   const [tronque, setTronque] = useState(false);
 
+  // Session en cours (provisoire) en tête, puis les sessions fermées.
+  const sessions = useMemo(() => {
+    const enCours = ouverte ? ligneEnCours(ouverte) : null;
+    return enCours ? [enCours, ...fermees] : fermees;
+  }, [ouverte, fermees]);
+
+  // Une seule clé de requête : changer les dates quitte le mode « depuis l'ouverture ».
+  const cle = depuisOuverture ? `ouverture|${serie}` : `${du}|${au}|${serie}`;
+
   const charger = useCallback(async () => {
     setChargement(true);
     setErreur("");
     try {
-      const q = new URLSearchParams({ du, au });
+      const q = new URLSearchParams();
+      if (!depuisOuverture) {
+        if (du) q.set("du", du);
+        if (au) q.set("au", au);
+      }
       if (serie) q.set("serie", serie);
       const res = await fetch(`/api/caisse/journal?${q.toString()}`, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) {
         setErreur(json.error || "Erreur");
-        setSessions([]);
+        setFermees([]);
         setOuverte(null);
         return;
       }
-      setSessions(json.sessions ?? []);
+      setFermees(json.sessions ?? []);
       setOuverte(json.ouverte ?? null);
       setSerieAffichee(json.serie);
       setTronque(Boolean(json.tronque));
+      // Le serveur renvoie la période appliquée : les champs l'affichent.
+      if (json.du) setDu(json.du);
+      if (json.au) setAu(json.au);
     } catch (e) {
       setErreur(`Connexion impossible : ${(e as Error).message}`);
     } finally {
       setChargement(false);
     }
-  }, [du, au, serie]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cle]);
 
   useEffect(() => {
     void charger();
@@ -113,9 +148,9 @@ export default function JournalCaisse() {
       t.fiche += Number(r.fiche.total_cts);
       t.cash += canal(r, "total", "cash");
       t.terminal += terminal(r, "total");
-      t.ecart += Number(s.ecart_cts);
-      if (s.ecart_cts !== 0) t.nbEcarts++;
-      t.depotFermeture += Number(s.depot_cts);
+      t.ecart += Number(s.ecart_cts ?? 0);
+      if (s.ecart_cts) t.nbEcarts++;
+      t.depotFermeture += Number(s.depot_cts ?? 0);
       t.depotsSession += Number(r.especes.depots_coffre_cts);
     }
     return t;
@@ -125,7 +160,7 @@ export default function JournalCaisse() {
     telechargerCsv(
       `caisse-sessions_${du}_${au}.csv`,
       [
-        "Session", "Série", "Ouverte le", "Ouverte par", "Fermée le", "Fermée par",
+        "Session", "Série", "Statut", "Ouverte le", "Ouverte par", "Fermée le", "Fermée par",
         "CA emporter TTC", "TVA incluse", "CA emporter HT", "Emporter cash", "Emporter terminal",
         "Paiements fiche (hors CA)", "Fiche cash", "Fiche terminal",
         "Total cash", "Terminal mobile", "Terminal fixe", "Total terminal",
@@ -135,15 +170,17 @@ export default function JournalCaisse() {
       sessions.map((s) => {
         const r = s.rapport;
         return [
-          s.id, s.serie, dateHeureZurich(s.ouverte_at), s.ouverte_par_prenom, dateHeureZurich(s.fermee_at), s.fermee_par_prenom,
+          s.id, s.serie, s.statut === "ouverte" ? "en cours (provisoire)" : "fermée",
+          dateHeureZurich(s.ouverte_at), s.ouverte_par_prenom, s.fermee_at ? dateHeureZurich(s.fermee_at) : "", s.fermee_par_prenom,
           chfCsv(r.emporter.ca_cts), chfCsv(r.emporter.tva_cts), chfCsv(r.emporter.ca_cts - r.emporter.tva_cts),
           chfCsv(canal(r, "emporter", "cash")), chfCsv(terminal(r, "emporter")),
           chfCsv(r.fiche.total_cts), chfCsv(canal(r, "fiche", "cash")), chfCsv(terminal(r, "fiche")),
           chfCsv(canal(r, "total", "cash")), chfCsv(canal(r, "total", "terminal_mobile")), chfCsv(canal(r, "total", "terminal_fixe")),
           chfCsv(terminal(r, "total")),
           chfCsv(s.fond_cts), chfCsv(r.especes.apports_cts), chfCsv(r.especes.sorties_cts), chfCsv(r.especes.depots_coffre_cts),
-          chfCsv(s.attendu_cts), chfCsv(s.compte_cts), chfCsv(s.ecart_cts), s.commentaire,
-          chfCsv(s.depot_cts), chfCsv(s.fond_reporte_cts),
+          s.attendu_cts !== null ? chfCsv(s.attendu_cts) : "", s.compte_cts !== null ? chfCsv(s.compte_cts) : "",
+          s.ecart_cts !== null ? chfCsv(s.ecart_cts) : "", s.commentaire,
+          s.depot_cts !== null ? chfCsv(s.depot_cts) : "", s.fond_reporte_cts !== null ? chfCsv(s.fond_reporte_cts) : "",
         ];
       })
     );
@@ -191,10 +228,17 @@ export default function JournalCaisse() {
       <div className="flex flex-wrap items-center gap-2">
         <a href="/caisse" className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">← Caisse</a>
         <div className="text-lg font-semibold mr-4">📒 Journal de caisse</div>
-        <label className="text-sm opacity-70">Fermées du</label>
-        <input type="date" value={du} onChange={(e) => setDu(e.target.value)} className={champ} />
+        <label className="text-sm opacity-70">Du</label>
+        <input type="date" value={du} onChange={(e) => { setDu(e.target.value); setDepuisOuverture(false); }} className={champ} />
         <label className="text-sm opacity-70">au</label>
-        <input type="date" value={au} onChange={(e) => setAu(e.target.value)} className={champ} />
+        <input type="date" value={au} onChange={(e) => { setAu(e.target.value); setDepuisOuverture(false); }} className={champ} />
+        <button
+          onClick={() => setDepuisOuverture(true)}
+          className={`px-3 h-10 rounded-lg ${depuisOuverture ? "bg-[#2B8AD1] font-semibold" : "bg-[#2a2d31]"}`}
+          title="Session en cours, depuis sa dernière ouverture jusqu'à aujourd'hui"
+        >
+          Depuis la dernière ouverture
+        </button>
         <select value={serie} onChange={(e) => setSerie(e.target.value as "" | "TKT" | "TEST")} className={champ}>
           <option value="">Série de cet environnement</option>
           <option value="TKT">TKT (réelle)</option>
@@ -230,9 +274,10 @@ export default function JournalCaisse() {
       </div>
 
       {ouverte && (
-        <div className="rounded-lg bg-[#2a2d31] px-3 py-2 text-sm flex items-center gap-3">
-          <span>🟢 Session {ouverte.id} en cours depuis le {dateHeureZurich(ouverte.ouverte_at)}{ouverte.ouverte_par_prenom ? ` (${ouverte.ouverte_par_prenom})` : ""} · fond {ctsVersChf(ouverte.fond_cts)}</span>
-          <a href={`/caisse/rapport/${ouverte.id}`} target="_blank" rel="noreferrer" className="ml-auto px-3 py-1 rounded-lg bg-[#1f2125]">📄 Rapport X</a>
+        <div className="rounded-lg bg-[#2a2d31] px-3 py-2 text-sm">
+          🟢 Session {ouverte.id} en cours depuis le {dateHeureZurich(ouverte.ouverte_at)}
+          {ouverte.ouverte_par_prenom ? ` (${ouverte.ouverte_par_prenom})` : ""} · fond {ctsVersChf(ouverte.fond_cts)}
+          <span className="opacity-60"> — chiffres provisoires, comptés dans les totaux ; l&apos;écart sera connu à la fermeture.</span>
         </div>
       )}
 
@@ -260,27 +305,31 @@ export default function JournalCaisse() {
               <tr><td colSpan={13} className="px-3 py-4 opacity-70">Chargement…</td></tr>
             )}
             {!chargement && !sessions.length && !erreur && (
-              <tr><td colSpan={13} className="px-3 py-4 opacity-70">Aucune session fermée sur la période.</td></tr>
+              <tr><td colSpan={13} className="px-3 py-4 opacity-70">Aucune session sur la période.</td></tr>
             )}
             {!chargement && sessions.map((s) => {
               const r = s.rapport;
-              const couleur = s.ecart_cts === 0 ? "" : Math.abs(s.ecart_cts) > 500 ? "text-[#ff6b6b]" : "text-[#f4c27a]";
+              const enCours = s.statut === "ouverte";
+              const ecart = s.ecart_cts ?? 0;
+              const couleur = ecart === 0 ? "" : Math.abs(ecart) > 500 ? "text-[#ff6b6b]" : "text-[#f4c27a]";
               return (
-                <tr key={s.id} className="border-t border-[#3a3d42] align-top">
-                  <td className="px-3 py-2 font-semibold">{s.id}</td>
+                <tr key={s.id} className={`border-t border-[#3a3d42] align-top ${enCours ? "bg-[#23302a]" : ""}`}>
+                  <td className="px-3 py-2 font-semibold">{s.id}{enCours && <div className="text-xs font-normal text-[#7fd18b]">🟢 en cours</div>}</td>
                   <td className="px-3 py-2">{dateHeureZurich(s.ouverte_at)}<div className="text-xs opacity-60">{s.ouverte_par_prenom}</div></td>
-                  <td className="px-3 py-2">{dateHeureZurich(s.fermee_at)}<div className="text-xs opacity-60">{s.fermee_par_prenom}</div></td>
+                  <td className="px-3 py-2">{enCours ? <span className="opacity-60">—</span> : dateHeureZurich(s.fermee_at)}<div className="text-xs opacity-60">{s.fermee_par_prenom}</div></td>
                   <td className="px-3 py-2 text-right">{ctsVersChf(r.emporter.ca_cts)}<div className="text-xs opacity-60">{r.emporter.nb_tickets} ticket(s)</div></td>
                   <td className="px-3 py-2 text-right">{ctsVersChf(r.fiche.total_cts)}<div className="text-xs opacity-60">{r.fiche.nb_tickets} ticket(s)</div></td>
                   <td className="px-3 py-2 text-right">{ctsVersChf(canal(r, "total", "cash"))}</td>
                   <td className="px-3 py-2 text-right">{ctsVersChf(terminal(r, "total"))}</td>
-                  <td className="px-3 py-2 text-right">{ctsVersChf(s.attendu_cts)}</td>
-                  <td className="px-3 py-2 text-right">{ctsVersChf(s.compte_cts)}</td>
-                  <td className={`px-3 py-2 text-right font-semibold ${couleur}`}>{s.ecart_cts > 0 ? "+" : ""}{ctsVersChf(s.ecart_cts)}</td>
-                  <td className="px-3 py-2 text-right">{ctsVersChf(Number(s.depot_cts) + Number(r.especes.depots_coffre_cts))}</td>
+                  <td className="px-3 py-2 text-right">{cts(s.attendu_cts)}</td>
+                  <td className="px-3 py-2 text-right">{cts(s.compte_cts)}</td>
+                  <td className={`px-3 py-2 text-right font-semibold ${couleur}`}>{s.ecart_cts === null ? "—" : `${ecart > 0 ? "+" : ""}${ctsVersChf(ecart)}`}</td>
+                  <td className="px-3 py-2 text-right">{ctsVersChf(Number(s.depot_cts ?? 0) + Number(r.especes.depots_coffre_cts))}</td>
                   <td className="px-3 py-2 max-w-[220px]">{s.commentaire}</td>
                   <td className="px-3 py-2">
-                    <a href={`/caisse/rapport/${s.id}`} target="_blank" rel="noreferrer" className="px-2 py-1 rounded-lg bg-[#1f2125] whitespace-nowrap">🖨 Z</a>
+                    <a href={`/caisse/rapport/${s.id}`} target="_blank" rel="noreferrer" className="px-2 py-1 rounded-lg bg-[#1f2125] whitespace-nowrap">
+                      {enCours ? "📄 X" : "🖨 Z"}
+                    </a>
                   </td>
                 </tr>
               );
