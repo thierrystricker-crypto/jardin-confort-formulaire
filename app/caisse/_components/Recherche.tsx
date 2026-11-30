@@ -26,6 +26,7 @@ type Props = {
   onAjouter: (item: ItemRecherche) => void;
   focusSignal: number; // incrémenté par le parent pour rendre le focus au champ
   onDetail: (productId: string, varianteId?: string | null) => void; // panneau détail article
+  onVaBienAvec: (productId: string, titre: string) => void;          // « ✨ Va bien avec » (fenêtre à la demande)
   texteExterne: { texte: string; n: number } | null; // recherche lancée par le parent (recommandations)
   serieTest: boolean; // série TEST : affiche le temps de réponse du scan (mesure C1)
 };
@@ -49,7 +50,7 @@ function BadgeStock({ item }: { item: ItemRecherche }) {
   );
 }
 
-export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDetail, texteExterne, serieTest }: Props) {
+export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDetail, onVaBienAvec, texteExterne, serieTest }: Props) {
   const [saisie, setSaisie] = useState("");
   const [items, setItems] = useState<ItemRecherche[]>([]);
   const [charge, setCharge] = useState(false);
@@ -246,6 +247,15 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                     Voir tous les coloris / variantes ›
                   </button>
                 )}
+                {groupeOuvert.variantes[0]?.productId && (
+                  <button
+                    onClick={() => onVaBienAvec(groupeOuvert.variantes[0].productId as string, groupeOuvert.titre)}
+                    className="text-sm font-normal px-3 py-1 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]"
+                    title="Articles qui vont bien avec ce produit"
+                  >
+                    ✨ Va bien avec
+                  </button>
+                )}
                 {urlWebshop(groupeOuvert.variantes[0]?.productUrl) && (
                   <a
                     href={urlWebshop(groupeOuvert.variantes[0]?.productUrl) as string}
@@ -293,6 +303,7 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                     </div>
                   </button>
                   <LienWebshop url={seule ? seule.productUrl : g.url} />
+                  <BoutonVaAvec productId={g.variantes[0]?.productId} titre={g.titre} onVaBienAvec={onVaBienAvec} />
                   </div>
                 );
               })}
@@ -318,6 +329,7 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                     {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
                   </span>
                 </button>
+                <BoutonVaAvec productId={g.variantes[0]?.productId} titre={g.titre} onVaBienAvec={onVaBienAvec} ligne />
                 <LienWebshop url={g.variantes.length === 1 ? g.variantes[0].productUrl : g.url} ligne />
                 </div>
               ))}
@@ -349,6 +361,35 @@ function LienWebshop({ url, ligne }: { url: string | null | undefined; ligne?: b
     >
       ↗
     </a>
+  );
+}
+
+// Petit bouton « ✨ » posé sur la carte (en haut à gauche) ou à côté de la ligne :
+// ouvre la fenêtre « Va bien avec » du produit. Absent sans id de produit.
+function BoutonVaAvec({
+  productId,
+  titre,
+  onVaBienAvec,
+  ligne,
+}: {
+  productId: string | undefined;
+  titre: string;
+  onVaBienAvec: (productId: string, titre: string) => void;
+  ligne?: boolean;
+}) {
+  if (!productId) return null;
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onVaBienAvec(productId, titre); }}
+      title="Articles qui vont bien avec ce produit"
+      className={
+        ligne
+          ? "shrink-0 w-10 rounded-lg bg-[#2a2d31] hover:bg-[#33373c] flex items-center justify-center text-sm opacity-80"
+          : "absolute top-3.5 left-3.5 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center text-sm"
+      }
+    >
+      ✨
+    </button>
   );
 }
 

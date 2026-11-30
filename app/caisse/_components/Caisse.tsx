@@ -22,6 +22,7 @@ import Encaissement, { type PaiementSaisi } from "./Encaissement";
 import { ChoisirListeAchat, CreerListeAchat } from "./ListesAchatCaisse";
 import PaiementFiche from "./PaiementFiche";
 import DetailArticle from "./DetailArticle";
+import VaBienAvec from "./VaBienAvec";
 import GestionCaisse, { type SessionCaisseFermee, type SessionCaisseOuverte } from "./GestionCaisse";
 import { CANAL_AFFICHEUR, afficheurAuto, etatPanier, ouvrirAfficheur, reglerAfficheurAuto, type EtatAfficheur, type MessageAfficheur, type SuiviPaiement } from "./afficheur";
 import {
@@ -98,6 +99,7 @@ export default function Caisse() {
   const [choisirListe, setChoisirListe] = useState(false);
   const [ficheOuverte, setFicheOuverte] = useState(false);
   const [detail, setDetail] = useState<{ productId: string; varianteId?: string | null } | null>(null);
+  const [vaBienAvec, setVaBienAvec] = useState<{ productId: string; titre: string } | null>(null);
   const [texteExterne, setTexteExterne] = useState<{ texte: string; n: number } | null>(null);
   const [suiviPaiement, setSuiviPaiement] = useState<SuiviPaiement | null>(null);
   const canalAfficheur = useRef<BroadcastChannel | null>(null);
@@ -625,6 +627,7 @@ export default function Caisse() {
           onAjouter={ajouter}
           focusSignal={focusSignal}
           onDetail={(productId, varianteId) => setDetail({ productId, varianteId })}
+          onVaBienAvec={(productId, titre) => setVaBienAvec({ productId, titre })}
           texteExterne={texteExterne}
           serieTest={etat.serie === "TEST"}
         />
@@ -639,6 +642,7 @@ export default function Caisse() {
           onVider={vider}
           onListe={() => setCreerListe(true)}
           onDetail={(productId, varianteId) => setDetail({ productId, varianteId })}
+          onVaBienAvec={(productId, titre) => setVaBienAvec({ productId, titre })}
         />
       </div>
 
@@ -754,13 +758,25 @@ export default function Caisse() {
         </div>
       )}
 
+      {vaBienAvec && (
+        // Sous le détail article (z-40 < z-45) : un clic sur un article ouvre son
+        // détail par-dessus ; en le fermant, on revient à la liste.
+        <VaBienAvec
+          productId={vaBienAvec.productId}
+          titre={vaBienAvec.titre}
+          masque={Boolean(detail)}
+          onFermer={() => { setVaBienAvec(null); setFocusSignal((n) => n + 1); }}
+          onOuvrir={(productId) => setDetail({ productId })}
+        />
+      )}
+
       {detail && (
         <DetailArticle
           productId={detail.productId}
           varianteId={detail.varianteId}
           onFermer={() => { setDetail(null); setFocusSignal((n) => n + 1); }}
           onAjouter={(item) => ajouter(item)}
-          onChercher={(texte) => { setDetail(null); setTexteExterne((t) => ({ texte, n: (t?.n ?? 0) + 1 })); }}
+          onChercher={(texte) => { setDetail(null); setVaBienAvec(null); setTexteExterne((t) => ({ texte, n: (t?.n ?? 0) + 1 })); }}
         />
       )}
 
