@@ -140,7 +140,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         /* Star TSP100 : la zone imprimable perd ~4 mm de chaque côté sur 72 mm → contenu à 64 mm (30.11.2026). */
         .ticket { width: 64mm; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; line-height: 1.35; }
         .t-centre { text-align: center; }
-        .t-logo { max-width: 46mm; max-height: 18mm; display: block; margin: 0 auto 4px; }
+        .t-logo { width: 20mm; height: 20mm; display: block; margin: 0 auto 4px; }
         .t-sep { border-top: 1px dashed #000; margin: 5px 0; }
         .t-ligne { display: flex; justify-content: space-between; gap: 6px; }
         .t-ligne > span:last-child { white-space: nowrap; }
@@ -158,7 +158,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
       <div key={k} className="ticket" style={k > 0 ? { breakBefore: "page" } : undefined}>
         <img
           className="t-logo"
-          src="https://cdn.shopify.com/s/files/1/0360/3251/2135/files/logo_JARDIN_CONFORT_shopify.jpg?v=1614107698"
+          src="https://cdn.shopify.com/s/files/1/0360/3251/2135/files/picto_JARDIN_CONFORT_google_noir_blanc.png?v=1764283450&width=400"
           alt="Jardin-Confort"
         />
         <div className="t-centre">
