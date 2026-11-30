@@ -174,7 +174,7 @@ export default function Encaissement({ totalCts, idTicket, origineVenteId, carte
           <div className="flex flex-col gap-2">
             {!partage ? (
               <button onClick={() => setPartage(true)} className="text-sm underline opacity-80 self-start">
-                ➗ Payer avec plusieurs moyens de paiement (cash + carte, deux cartes…)
+                {comptoir ? "➗ Payer avec plusieurs moyens de paiement (cash + carte, deux cartes…)" : "➗ Payer en plusieurs fois (deux cartes…)"}
               </button>
             ) : (
               <div className="flex gap-2 items-center">
@@ -218,7 +218,7 @@ export default function Encaissement({ totalCts, idTicket, origineVenteId, carte
               title="Paiement sur le terminal mobile ou fixe (CashFlow), confirmé ensuite ici"
               className="h-20 rounded-2xl bg-[#2B8AD1] text-xl font-bold disabled:opacity-40"
             >
-              💳 Paiement terminal{partCts !== montant && partValide ? ` ${ctsVersChf(partCts)}` : ""}
+              {comptoir ? "💳 Paiement terminal" : "📱 Terminal mobile"}{partCts !== montant && partValide ? ` ${ctsVersChf(partCts)}` : ""}
             </button>
           </div>
         )}
