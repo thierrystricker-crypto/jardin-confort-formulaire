@@ -74,7 +74,8 @@ export default function BonCaisse() {
         @page { size: 80mm auto; margin: 2mm 3mm; }
         html, body { background: #fff !important; color: #000 !important; }
         .bon-page { background: #fff; color: #000; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 8px 0; }
-        .bon { width: 72mm; font-family: Arial, Helvetica, sans-serif; font-size: 12px; line-height: 1.4; }
+        /* Star TSP100 : la zone imprimable perd ~4 mm de chaque côté sur 72 mm → contenu à 64 mm (30.11.2026). */
+        .bon { width: 64mm; font-family: Arial, Helvetica, sans-serif; font-size: 12px; line-height: 1.4; }
         .b-titre { border: 2px solid #000; text-align: center; font-weight: 700; padding: 3px; margin: 4px 0; font-size: 14px; }
         .b-ligne { display: flex; justify-content: space-between; gap: 6px; }
         .b-montant { font-size: 20px; font-weight: 700; margin: 4px 0; }

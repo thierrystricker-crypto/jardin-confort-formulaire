@@ -121,6 +121,10 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
   if (!donnees) return <div style={{ padding: 20, background: "#fff", color: "#000" }}>Chargement…</div>;
 
   const { vente, lignes, paiements } = donnees;
+  // Paiement fiche (acompte / solde d'une CMD-) et son annulation : DEUX exemplaires
+  // identiques, séparés par un saut de page (coupe de la Star) — un pour le client, un
+  // pour la fiche. Une réimpression (DUPLICATA) sort en un seul exemplaire.
+  const exemplaires = lignes.some((l) => l.type === "fiche") && !duplicata ? 2 : 1;
   const cartes = paiements.filter((p) => p.moyen === "carte");
   const quittanceIntegree = cartes.length > 0 && cartes.every((p) => p.ticket_carte);
   const date = new Date(vente.payee_at);
@@ -133,7 +137,8 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         @page { size: 80mm auto; margin: 2mm 3mm; }
         html, body { background: #fff !important; color: #000 !important; }
         .ticket-page { background: #fff; color: #000; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 8px 0; }
-        .ticket { width: 72mm; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; line-height: 1.35; }
+        /* Star TSP100 : la zone imprimable perd ~4 mm de chaque côté sur 72 mm → contenu à 64 mm (30.11.2026). */
+        .ticket { width: 64mm; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; line-height: 1.35; }
         .t-centre { text-align: center; }
         .t-logo { max-width: 46mm; max-height: 18mm; display: block; margin: 0 auto 4px; }
         .t-sep { border-top: 1px dashed #000; margin: 5px 0; }
@@ -145,10 +150,12 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         .t-bandeau { border: 2px solid #000; text-align: center; font-weight: 700; padding: 2px; margin: 4px 0; font-size: 13px; }
         .t-actions { margin-top: 14px; display: flex; gap: 8px; }
         .t-actions button { font-size: 14px; padding: 8px 14px; border-radius: 8px; border: 1px solid #333; background: #f3f3f3; cursor: pointer; }
+        @media screen { .ticket + .ticket { margin-top: 16px; padding-top: 16px; border-top: 1px dashed #999; } }
         @media print { .t-actions { display: none; } .ticket-page { padding: 0; min-height: 0; } }
       `}</style>
 
-      <div className="ticket">
+      {Array.from({ length: exemplaires }, (_, k) => (
+      <div key={k} className="ticket" style={k > 0 ? { breakBefore: "page" } : undefined}>
         <img
           className="t-logo"
           src="https://cdn.shopify.com/s/files/1/0360/3251/2135/files/logo_JARDIN_CONFORT_shopify.jpg?v=1614107698"
@@ -291,6 +298,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
           </>
         )}
       </div>
+      ))}
 
       <div className="t-actions">
         <button onClick={() => void imprimer()}>🖨 Imprimer{duplicata ? " (duplicata)" : ""}</button>
