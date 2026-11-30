@@ -33,9 +33,10 @@ type Props = {
   onVider: () => void;
   onListe: () => void;   // créer une liste d'achat avec ce panier
   onDetail: (productId: string, varianteId?: string | null) => void; // panneau détail article
+  onVaBienAvec: (productId: string, titre: string) => void;          // « ✨ Va bien avec » (fenêtre à la demande)
 };
 
-export default function PanierVue({ panier, totaux, surbrillance, avis, onChange, onPayer, onAttente, onVider, onListe, onDetail }: Props) {
+export default function PanierVue({ panier, totaux, surbrillance, avis, onChange, onPayer, onAttente, onVider, onListe, onDetail, onVaBienAvec }: Props) {
   const [edition, setEdition] = useState<string | null>(null);
   const [rabaisOuvert, setRabaisOuvert] = useState(false);
   const [volee, setVolee] = useState(false);
@@ -83,9 +84,12 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
             (alertes.includes("prix_zero") && !l.prix_zero_confirme) ||
             (alertes.includes("hors_stock_deny") && !l.hors_stock_confirme) ||
             alertes.includes("motif_manquant");
+          // « ✨ Va bien avec » : un petit bouton sur la ligne, la liste s'ouvre
+          // dans une fenêtre (rien ne s'ajoute au panier sans le vendeur).
+          const vaAvec = l.type === "shopify" && l.product_id && !retour ? (l.product_id as string) : null;
           return (
+            <div key={l.cle} className="relative">
             <button
-              key={l.cle}
               onClick={() => setEdition(l.cle)}
               className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[2.5rem_1fr_auto] gap-x-2 items-start ${
                 surbrillance === l.cle ? "border-[#2B8AD1]" : aConfirmer ? "border-[#E67E22]" : "border-transparent"
@@ -127,6 +131,16 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
                 <span className="text-xs font-normal opacity-60 mr-1">CHF</span>{ctsVersChf(totalLigne(l))}
               </span>
             </button>
+            {vaAvec && (
+              <button
+                onClick={() => onVaBienAvec(vaAvec, l.titre)}
+                title="Articles qui vont bien avec celui-ci"
+                className="absolute right-2 bottom-1.5 text-xs px-2 py-0.5 rounded-md bg-[#2a2d31] hover:bg-[#33373c] opacity-80"
+              >
+                ✨ Va avec
+              </button>
+            )}
+            </div>
           );
         })}
       </div>

@@ -125,6 +125,10 @@ type ResultItem = {
   variantTitle: string;
   vendor: string;
   productImage: string;
+  // Id du produit (gid Shopify, identique Storefront / Admin) — 30.11.2026 :
+  // la caisse en a besoin pour ouvrir le détail et « Va bien avec » après une
+  // recherche texte (jusque-là, seul le scan exact le renvoyait). Additif.
+  productId?: string;
 };
 
 let cachedAdminToken: string | null = null;
@@ -379,6 +383,7 @@ function buildStorefrontItems(products: ShopifyProduct[], words: string[]): Resu
           variantTitle: variant.title && variant.title !== 'Default Title' ? variant.title : '',
           vendor: product.vendor ?? '',
           productImage: productImages[0]?.url || '',
+          productId: product.id,
         };
       });
   });
@@ -770,4 +775,4 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return NextResponse.json({ error: 'Erreur serveur', details: String(error) }, { status: 500 });
   }
-}
+}

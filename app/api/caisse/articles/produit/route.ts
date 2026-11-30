@@ -90,12 +90,34 @@ async function recommandations(productId: string): Promise<Reco[]> {
   return out.slice(0, 12);
 }
 
+function versReco(r: Reco) {
+  return {
+    id: r.id,
+    titre: r.title,
+    marque: r.vendor ?? "",
+    url: r.onlineStoreUrl,
+    image: r.featuredImage?.url ?? "",
+    prix_min_cts: chfVersCts(r.priceRange.minVariantPrice.amount),
+    prix_max_cts: chfVersCts(r.priceRange.maxVariantPrice.amount),
+  };
+}
+
 export async function GET(request: NextRequest) {
   const productId = request.nextUrl.searchParams.get("productId") ?? "";
   if (!/^gid:\/\/shopify\/Product\/\d+$/.test(productId)) {
     return NextResponse.json({ error: "productId invalide" }, { status: 400 });
   }
   const avecReco = request.nextUrl.searchParams.get("reco") === "1";
+
+  // « Va bien avec » (30.11.2026) : ?reco=seul → les recommandations SEULES,
+  // sans relire les variantes du produit (un appel Storefront, rapide).
+  if (request.nextUrl.searchParams.get("reco") === "seul") {
+    try {
+      return NextResponse.json({ recommandations: (await recommandations(productId)).map(versReco) });
+    } catch (e) {
+      return NextResponse.json({ recommandations: [], erreur_reco: (e as Error).message });
+    }
+  }
 
   try {
     let produit: Omit<ProduitAdmin, "variants"> | null = null;
@@ -157,15 +179,7 @@ export async function GET(request: NextRequest) {
 
     if (avecReco) {
       try {
-        reponse.recommandations = (await recommandations(productId)).map((r) => ({
-          id: r.id,
-          titre: r.title,
-          marque: r.vendor ?? "",
-          url: r.onlineStoreUrl,
-          image: r.featuredImage?.url ?? "",
-          prix_min_cts: chfVersCts(r.priceRange.minVariantPrice.amount),
-          prix_max_cts: chfVersCts(r.priceRange.maxVariantPrice.amount),
-        }));
+        reponse.recommandations = (await recommandations(productId)).map(versReco);
       } catch (e) {
         reponse.recommandations = [];
         reponse.erreur_reco = (e as Error).message;
