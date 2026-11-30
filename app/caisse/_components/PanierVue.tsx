@@ -91,10 +91,20 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
             <div key={l.cle} className="relative">
             <button
               onClick={() => setEdition(l.cle)}
-              className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[2.5rem_1fr_auto] gap-x-2 items-start ${
+              className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[3.5rem_2.5rem_1fr_auto] gap-x-2 items-start ${
                 surbrillance === l.cle ? "border-[#2B8AD1]" : aConfirmer ? "border-[#E67E22]" : "border-transparent"
               } ${retour ? "bg-[#3a1d1d]" : "bg-[#1f2125]"} hover:brightness-125`}
             >
+              {/* Image de la variante (ou du produit) : repère visuel pour le vendeur. Une ligne
+                  sans image (à la volée, retour rappelé) garde une case vide : colonnes alignées. */}
+              <span className="w-14 h-14 rounded-md bg-white overflow-hidden flex items-center justify-center">
+                {l.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={vignette(l.image)} alt="" loading="lazy" className="w-full h-full object-contain" />
+                ) : (
+                  <span className="text-xl opacity-40">{l.type === "libre" ? "✎" : "📦"}</span>
+                )}
+              </span>
               {/* Colonne quantité : réservée, alignée à droite, rien d'autre n'y descend. */}
               <span className={`text-right font-bold text-lg leading-6 tabular-nums ${retour ? "text-[#ff6b6b]" : ""}`}>
                 {l.qty}×
@@ -246,6 +256,12 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
 
 // Ligne « paiement fiche » : ni éditeur, ni rabais, ni retour (annulation depuis
 // « Derniers tickets »). Pour changer le montant : vider le panier et recommencer.
+/** Vignette légère depuis le CDN Shopify (≈ 2 × 56 px) ; toute autre adresse est gardée telle quelle. */
+function vignette(url: string): string {
+  if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) return url;
+  return url + (url.includes("?") ? "&" : "?") + "width=120";
+}
+
 function LigneFiche({ ligne: l }: { ligne: LigneCaisse }) {
   const retour = l.qty < 0;
   return (

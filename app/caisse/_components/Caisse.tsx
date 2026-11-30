@@ -620,7 +620,7 @@ export default function Caisse() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 grid grid-cols-[1fr_440px] gap-3">
+      <div className="flex-1 min-h-0 grid grid-cols-[1fr_520px] gap-3">
         <Recherche
           mode={mode}
           onMode={(m) => { setMode(m); try { window.localStorage.setItem(CLE_MODE, m); } catch { /* ignore */ } }}
