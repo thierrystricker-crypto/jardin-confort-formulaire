@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chfVersCts, ctsVersChf } from "@/lib/caisse";
 import { nomPoste } from "@/lib/caisse-tiroir";
-import { LIBELLE_ETAPE, appelRelais, relaisActif, type OperationRelais } from "@/lib/terminal-relais";
+import { LIBELLE_ETAPE, LIBELLE_ETAPE_ANNULATION, appelRelais, relaisActif, type OperationRelais } from "@/lib/terminal-relais";
 import type { SuiviPaiement } from "./afficheur";
 
 export type PaiementSaisi = {
@@ -550,6 +550,7 @@ function TerminalPilote({
   }
 
   const montant = `CHF ${ctsVersChf(montantCts)}`;
+  const libelles = reversal ? LIBELLE_ETAPE_ANNULATION : LIBELLE_ETAPE;
   const dernierMessage = op?.messages.length ? op.messages[op.messages.length - 1].texte : "";
   const peutAbandonner = phase === "suivi" && op && ["en_file", "demarrage", "attente_carte"].includes(op.etape);
 
@@ -575,7 +576,7 @@ function TerminalPilote({
           </button>
           {op && op.finale && op.etape !== "valide" && (
             <div className="text-center text-[#f4c27a]">
-              {LIBELLE_ETAPE[op.etape]}
+              {libelles[op.etape]}
               {op.erreur?.message ? ` (${op.erreur.code ? op.erreur.code + " — " : ""}${op.erreur.message})` : ""}
             </div>
           )}
@@ -589,7 +590,7 @@ function TerminalPilote({
       {(phase === "envoi" || phase === "suivi") && (
         <>
           <div className="text-center text-2xl font-bold">{montant}</div>
-          <div className="text-center text-lg">{op ? LIBELLE_ETAPE[op.etape] : "Envoi au terminal…"}</div>
+          <div className="text-center text-lg">{op ? libelles[op.etape] : "Envoi au terminal…"}</div>
           {dernierMessage && <div className="text-center text-sm opacity-80">Terminal : {dernierMessage}</div>}
           {avis && <div className="text-center text-xs text-[#f4c27a]">{avis}</div>}
           {peutAbandonner && (

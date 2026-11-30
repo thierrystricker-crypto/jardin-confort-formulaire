@@ -121,6 +121,8 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
   if (!donnees) return <div style={{ padding: 20, background: "#fff", color: "#000" }}>Chargement…</div>;
 
   const { vente, lignes, paiements } = donnees;
+  const cartes = paiements.filter((p) => p.moyen === "carte");
+  const quittanceIntegree = cartes.length > 0 && cartes.every((p) => p.ticket_carte);
   const date = new Date(vente.payee_at);
   const client = vente.client_snapshot;
   const nomClient = client ? [client.societe, [client.prenom, client.nom].filter(Boolean).join(" ")].filter(Boolean).join(" — ") : "";
@@ -261,8 +263,10 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
             ne se coupe jamais en deux. */}
         <div className="t-petit" style={{ lineHeight: 1.3, textAlign: "justify", hyphens: "auto" }} lang="fr">
           CGV : <span style={{ whiteSpace: "nowrap" }}>jardin-confort.ch/conditions</span>. Marchandise reçue et
-          contrôlée en parfait état. Les articles soldés ne sont ni repris ni échangés. *Preuve de paiement valable
-          uniquement avec la quittance de paiement annexe.
+          contrôlée en parfait état. Les articles soldés ne sont ni repris ni échangés.
+          {/* C2 : quand toutes les cartes du ticket sont passées au terminal fixe piloté, la
+              quittance carte est imprimée ci-dessus — plus de « quittance annexe ». */}
+          {quittanceIntegree ? "" : " *Preuve de paiement valable uniquement avec la quittance de paiement annexe."}
         </div>
         <div className="t-centre t-petit" style={{ marginTop: 3 }}>Merci beaucoup pour votre visite !</div>
 

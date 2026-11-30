@@ -160,3 +160,19 @@ export const LIBELLE_ETAPE: Record<EtapeOperation, string> = {
   erreur: "Erreur du terminal",
   a_verifier: "Issue incertaine — contrôler le terminal",
 };
+
+/** Libellés d'une ANNULATION (reversal) : pas de carte, et on n'y parle pas de « paiement ». */
+export const LIBELLE_ETAPE_ANNULATION: Record<EtapeOperation, string> = {
+  en_file: "Envoi de l'annulation au terminal…",
+  demarrage: "Préparation du terminal…",
+  attente_carte: "Annulation en cours au terminal…",
+  auth: "Annulation acceptée — enregistrement…",
+  finalisation: "Validation de l'annulation…",
+  valide: "Annulation acceptée",
+  refuse: "Annulation refusée par le terminal",
+  refuse_caisse: "Annulation non faite — rien n'a changé au terminal",
+  abandon: "Annulation abandonnée — rien n'a changé au terminal",
+  delai: "Annulation sans réponse — rien n'a changé au terminal",
+  erreur: "Erreur du terminal",
+  a_verifier: "Issue incertaine — contrôler le terminal",
+};
