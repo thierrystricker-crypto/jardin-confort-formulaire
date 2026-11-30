@@ -70,7 +70,7 @@ export const LIBELLE_MOUVEMENT: Record<MouvementType, string> = {
 export const LIBELLE_CANAL: Record<string, string> = {
   cash: "Cash",
   terminal_mobile: "Terminal mobile",
-  terminal_fixe: "Terminal fixe (CashFlow)",
+  terminal_fixe: "Terminal fixe",
   terminal: "Terminal",
 };
 
@@ -98,6 +98,8 @@ export type RapportCaisse = {
     liste: { ticket: string; commande: string | null; tranche: string | null; montant_cts: number; vendeur: string; date: string }[];
   };
   total_par_canal: Record<string, number>;
+  /** C2 (migration 040) : paiements au terminal fixe PILOTÉ, par marque de carte. Absent des rapports figés avant. */
+  carte_par_marque?: { marque: string; nb: number; montant_cts: number }[];
   especes: {
     fond_cts: number;
     cash_encaisse_cts: number;

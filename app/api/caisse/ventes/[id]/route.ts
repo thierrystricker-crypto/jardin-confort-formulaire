@@ -70,7 +70,7 @@ export async function GET(_request: NextRequest, ctx: Ctx) {
       .order("position"),
     supabaseAdmin
       .from("ventes_caisse_paiements")
-      .select("position, moyen, sens, montant_cts, recu_cts, rendu_cts, simule")
+      .select("position, moyen, sens, montant_cts, recu_cts, rendu_cts, simule, carte_ref")
       .eq("vente_id", id)
       .order("position"),
     supabaseAdmin
@@ -106,6 +106,27 @@ export async function GET(_request: NextRequest, ctx: Ctx) {
     retours = (data ?? []) as typeof retours;
   }
 
+  // Ticket carte des paiements au terminal fixe piloté (C2) : texte renvoyé par le
+  // terminal à l'autorisation, journalisé dans caisse_terminal_operations (numéro masqué).
+  type PaiementRow = { carte_ref: { terminal?: string; operation_id?: string } | null } & Record<string, unknown>;
+  const paiementsBruts = (paiementsR.data ?? []) as PaiementRow[];
+  const opIds = paiementsBruts
+    .map((p) => (p.carte_ref?.terminal === "pilote" ? p.carte_ref.operation_id : undefined))
+    .filter((x): x is string => typeof x === "string");
+  const tickets = new Map<string, string | null>();
+  if (opIds.length) {
+    const { data: ops } = await supabaseAdmin
+      .from("caisse_terminal_operations")
+      .select("operation_id, ticket")
+      .eq("evt", "auth")
+      .in("operation_id", opIds);
+    for (const o of (ops ?? []) as { operation_id: string; ticket: string | null }[]) tickets.set(o.operation_id, o.ticket);
+  }
+  const paiements = paiementsBruts.map((p) => ({
+    ...p,
+    ticket_carte: p.carte_ref?.operation_id ? tickets.get(p.carte_ref.operation_id) ?? null : null,
+  }));
+
   const lignes = ((lignesR.data ?? []) as LigneRow[]).map((l) => ({
     ...l,
     deja_retourne_qty: deja.get(l.position)?.qty ?? 0,
@@ -115,7 +136,7 @@ export async function GET(_request: NextRequest, ctx: Ctx) {
   return NextResponse.json({
     vente: venteR.data,
     lignes,
-    paiements: paiementsR.data ?? [],
+    paiements,
     retours,
     impressions: impressionsR.count ?? 0,
   });

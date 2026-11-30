@@ -38,6 +38,25 @@ type PaiementEntrant = {
   carte_ref?: unknown;
   appareil?: unknown;
   reference?: unknown;
+  terminal?: unknown;      // 'pilote' : terminal fixe piloté par le relais (C2)
+  operation_id?: unknown;  // opération du relais, vérifiée dans caisse_terminal_operations
+};
+
+type OperationTerminal = {
+  operation_id: string;
+  evt: string;
+  type: string;
+  serie: string;
+  vente_id: string;
+  montant_cts: number;
+  ref_number: string | null;
+  trx_ref_num: string | null;
+  auth_code: string | null;
+  trx_seq_num: string | null;
+  marque: string | null;
+  marque_libelle: string | null;
+  brand_id: string | null;
+  origine_operation_id: string | null;
 };
 
 type ClientRow = {
@@ -80,6 +99,7 @@ export async function POST(request: NextRequest) {
     // vrai paiement, que la clôture (C4) rapprochera des totaux du terminal.
     const serie = serieCaisse();
     const paiements: Record<string, unknown>[] = [];
+    const operationsVues = new Set<string>();
     for (const p of Array.isArray(body.paiements) ? (body.paiements as PaiementEntrant[]) : []) {
       const moyen = p.moyen === "cash" || p.moyen === "carte" ? p.moyen : null;
       const sens = p.sens === "encaissement" || p.sens === "remboursement" ? p.sens : null;
@@ -87,6 +107,71 @@ export async function POST(request: NextRequest) {
       if (!moyen || !sens || montant === null || montant <= 0)
         return NextResponse.json({ error: "Paiement invalide" }, { status: 400 });
       const recu = moyen === "cash" && sens === "encaissement" ? entier(p.recu_cts) : null;
+
+      // Terminal fixe PILOTÉ (C2) : le paiement n'est accepté que si le journal du
+      // terminal (migration 040) porte l'autorisation ET la validation de cette
+      // opération, pour CE ticket, ce montant et cette série. Les références
+      // enregistrées sont celles de la base, jamais celles du navigateur.
+      if (moyen === "carte" && p.terminal === "pilote") {
+        const opId = typeof p.operation_id === "string" && /^[0-9a-f]{16}$/.test(p.operation_id) ? p.operation_id : null;
+        if (!opId || operationsVues.has(opId)) return NextResponse.json({ error: "Paiement terminal invalide" }, { status: 400 });
+        operationsVues.add(opId);
+        const { data: ops, error: errOps } = await supabaseAdmin
+          .from("caisse_terminal_operations")
+          .select("operation_id, evt, type, serie, vente_id, montant_cts, ref_number, trx_ref_num, auth_code, trx_seq_num, marque, marque_libelle, brand_id, origine_operation_id")
+          .eq("operation_id", opId);
+        if (errOps) return NextResponse.json({ error: errOps.message }, { status: 500 });
+        const liste = (ops ?? []) as OperationTerminal[];
+        const auth = liste.find((o) => o.evt === "auth");
+        const valide = liste.find((o) => o.evt === "valide");
+        const typeAttendu = sens === "encaissement" ? "debit" : "reversal";
+        if (!auth || !valide || auth.vente_id !== id || auth.serie !== serie || Number(auth.montant_cts) !== montant || auth.type !== typeAttendu) {
+          return NextResponse.json(
+            { error: "Paiement terminal introuvable ou non conforme (opération, ticket, montant) : rien n'est enregistré", code: "TERMINAL_NON_CONFORME" },
+            { status: 409 }
+          );
+        }
+        // Un reversal doit annuler un paiement piloté du ticket d'ORIGINE de ce retour.
+        if (auth.type === "reversal") {
+          const lignesE = Array.isArray(body.lignes) ? (body.lignes as { origine_vente_id?: unknown }[]) : [];
+          const origines = Array.from(new Set(lignesE.map((l) => l.origine_vente_id).filter((x): x is string => typeof x === "string" && UUID.test(x))));
+          const { data: payO } = origines.length && auth.origine_operation_id
+            ? await supabaseAdmin
+                .from("ventes_caisse_paiements")
+                .select("vente_id")
+                .in("vente_id", origines)
+                .eq("carte_ref->>operation_id", auth.origine_operation_id)
+            : { data: [] as { vente_id: string }[] };
+          if (!payO || !payO.length) {
+            return NextResponse.json(
+              { error: "Annulation terminal sans lien avec le ticket d'origine : rien n'est enregistré", code: "TERMINAL_NON_CONFORME" },
+              { status: 409 }
+            );
+          }
+        }
+        paiements.push({
+          moyen,
+          sens,
+          montant_cts: montant,
+          recu_cts: null,
+          simule: false, // vrai paiement, même en série TEST (essai réel au terminal)
+          carte_ref: {
+            terminal: "pilote",
+            appareil: "fixe",
+            operation_id: opId,
+            reference: auth.ref_number,
+            ref_number: auth.ref_number,
+            trx_ref_num: auth.trx_ref_num,
+            auth_code: auth.auth_code,
+            trx_seq_num: auth.trx_seq_num,
+            marque: auth.marque,
+            marque_libelle: auth.marque_libelle,
+            brand_id: auth.brand_id,
+          },
+        });
+        continue;
+      }
+
       paiements.push({
         moyen,
         sens,

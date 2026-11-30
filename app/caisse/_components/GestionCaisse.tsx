@@ -34,6 +34,8 @@ import {
   type MouvementType,
 } from "@/lib/caisse-tiroir";
 import Comptage from "./Comptage";
+import RelaisPoste from "./RelaisPoste";
+import { appelRelais, relaisActif } from "@/lib/terminal-relais";
 import { useChampSansMemoire } from "./champ";
 
 export type SessionCaisseOuverte = { id: number; ouverte_at: string; ouverte_par_prenom: string | null; fond_cts: number };
@@ -220,6 +222,13 @@ export default function GestionCaisse({ vendeur, ouverte, derniereFermee, serieT
     if (Number(f.fond_reporte_cts) < FOND_CAISSE_CTS) morceaux.push("⚠ Fond incomplet : fais un apport.");
     onInfo(morceaux.join(" "));
     onFermer();
+    // C2 : le tour du terminal fixe se ferme avec la caisse (poste jumelé seulement).
+    // Il se rouvre tout seul au premier paiement. Jamais de clôture journalière ici.
+    if (relaisActif(serieTest)) {
+      appelRelais("/tour/fermer", { methode: "POST", corps: {}, delaiMs: 240000 })
+        .then(() => onInfo(morceaux.join(" ") + " Tour du terminal fixe fermé."))
+        .catch((e: Error) => onInfo(morceaux.join(" ") + ` ⚠ Tour du terminal non fermé : ${e.message} (🗄 Caisse → Fermer le tour).`));
+    }
   }
 
   function reglerComptoir(v: boolean) {
@@ -317,6 +326,8 @@ export default function GestionCaisse({ vendeur, ouverte, derniereFermee, serieT
                 <span>{poste} — {comptoir ? "poste comptoir (tiroir)" : "pas de tiroir sur ce poste"}</span>
               )}
             </div>
+
+            <RelaisPoste admin={vendeur.admin} serieTest={serieTest} />
           </>
         )}
 

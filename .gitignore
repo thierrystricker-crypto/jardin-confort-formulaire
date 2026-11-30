@@ -45,3 +45,6 @@ rattrapage-log.json
 
 # copies de reference posees a la racine avant un chantier - jamais versionnees
 _base_*.tsx
+
+# sorties de travail Claude (exports, maquettes, bilans) - jamais versionnees
+/Claude outputs/

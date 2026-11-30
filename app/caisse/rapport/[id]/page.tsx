@@ -85,7 +85,8 @@ export default function RapportPage({ params }: { params: Promise<{ id: string }
         @page { size: 80mm auto; margin: 2mm 3mm; }
         html, body { background: #fff !important; color: #000 !important; }
         .rapport-page { background: #fff; color: #000; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 8px 0; }
-        .rap { width: 72mm; font-family: Arial, Helvetica, sans-serif; font-size: 11px; line-height: 1.35; }
+        /* Star TSP100 : la zone imprimable perd ~4 mm de chaque côté sur 72 mm → contenu à 64 mm (30.11.2026). */
+        .rap { width: 64mm; font-family: Arial, Helvetica, sans-serif; font-size: 11px; line-height: 1.35; }
         .r-centre { text-align: center; }
         .r-fort { font-weight: 700; }
         .r-bandeau { border: 2px solid #000; text-align: center; font-weight: 700; padding: 2px; margin: 4px 0; font-size: 13px; }
@@ -177,6 +178,17 @@ export default function RapportPage({ params }: { params: Promise<{ id: string }
           <span>Total</span>
           <span>{ctsVersChf(Object.values(r.total_par_canal ?? {}).reduce((s, v) => s + v, 0))}</span>
         </div>
+
+        {/* ── Terminal fixe piloté : détail par marque de carte (C2) ── */}
+        {r.carte_par_marque && r.carte_par_marque.length > 0 && (
+          <>
+            <div className="r-section">TERMINAL FIXE PAR MARQUE</div>
+            <div className="r-sous">Paiements pilotés par la caisse — remboursements déduits</div>
+            {r.carte_par_marque.map((m) => (
+              <div key={m.marque} className="r-ligne"><span>{m.marque} ({m.nb})</span><span>{ctsVersChf(m.montant_cts)}</span></div>
+            ))}
+          </>
+        )}
 
         {/* ── Espèces ── */}
         <div className="r-section">ESPÈCES</div>
