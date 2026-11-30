@@ -1,0 +1,15 @@
+{
+  "_aide": "Modèle de configuration du relais. La vraie config vit HORS du dépôt : %ProgramData%\\JardinConfort\\relais-caisse\\config.json. Valeurs du poste : doc projet 22 (jamais dans le dépôt).",
+  "http_port": null,
+  "jeton": "",
+  "mpd_port": null,
+  "ecr_id": "",
+  "device_id": "",
+  "origines": ["https://offres.jardin-confort.ch"],
+  "origines_motifs": [],
+  "trx_timeout_s": 60,
+  "delai_validation_s": 40,
+  "pause_apres_exception_ms": 5000,
+  "fermeture_essais": 12,
+  "fermeture_intervalle_ms": 10000
+}

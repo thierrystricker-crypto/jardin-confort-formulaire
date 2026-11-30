@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Relais de caisse : programme Node autonome (CommonJS), hors de l'app Next.
+    "relais-caisse/**",
   ]),
 ]);
 
