@@ -658,6 +658,7 @@ export default function Caisse() {
           onValider={(p) => void valider(p)}
           onFermer={() => { setEncaisser(false); setSuiviPaiement(null); setFocusSignal((n) => n + 1); }}
           onSuivi={setSuiviPaiement}
+          onEnvoyerComptoir={() => { setEncaisser(false); setSuiviPaiement(null); setAttenteErreur(""); setLibelleAttente(""); }}
         />
       )}
 

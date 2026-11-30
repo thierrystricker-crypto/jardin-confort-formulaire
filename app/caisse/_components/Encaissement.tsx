@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { chfVersCts, ctsVersChf } from "@/lib/caisse";
-import { nomPoste } from "@/lib/caisse-tiroir";
+import { estPosteComptoir, nomPoste } from "@/lib/caisse-tiroir";
 import { LIBELLE_ETAPE, LIBELLE_ETAPE_ANNULATION, appelRelais, relaisActif, type OperationRelais } from "@/lib/terminal-relais";
 import type { SuiviPaiement } from "./afficheur";
 
@@ -40,6 +40,7 @@ type Props = {
   onValider: (paiements: PaiementSaisi[]) => void;
   onFermer: () => void;
   onSuivi?: (s: SuiviPaiement) => void; // afficheur client : montant, reçu, rendu
+  onEnvoyerComptoir?: () => void;       // poste non comptoir : mettre le ticket en attente pour le comptoir
   serieTest: boolean;
 };
 
@@ -47,7 +48,7 @@ type Props = {
 // saisie puis validée ; le ticket part à la base quand le reste tombe à zéro.
 // 🔴 Dès qu'une part CARTE est acceptée, l'argent est débité : la fenêtre ne se
 // ferme plus tant que l'encaissement n'est pas terminé (sinon : débit sans ticket).
-export default function Encaissement({ totalCts, idTicket, origineVenteId, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, serieTest }: Props) {
+export default function Encaissement({ totalCts, idTicket, origineVenteId, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, onEnvoyerComptoir, serieTest }: Props) {
   const remboursement = totalCts < 0;
   const montant = Math.abs(totalCts);
   const [parts, setParts] = useState<PaiementSaisi[]>([]);
@@ -58,7 +59,11 @@ export default function Encaissement({ totalCts, idTicket, origineVenteId, carte
   const [piloteOccupe, setPiloteOccupe] = useState(false); // paiement en cours au terminal fixe
   const [manuel, setManuel] = useState(false);             // saisie manuelle (terminal mobile, ou secours)
   // Fenêtre montée sur un clic, jamais au rendu serveur : le localStorage est lisible ici.
-  const [pilote] = useState(() => relaisActif(serieTest));
+  // Moyens selon le poste (décision du 30.11.2026) : le POSTE COMPTOIR (tiroir + Star +
+  // terminal fixe) encaisse tout ; les AUTRES postes n'encaissent qu'au terminal mobile,
+  // ou envoient le ticket au comptoir (ticket en attente). Pas de cash hors du tiroir.
+  const [comptoir] = useState(() => estPosteComptoir());
+  const [pilote] = useState(() => comptoir && relaisActif(serieTest));
   // Remboursement d'un ticket payé au terminal fixe piloté : reversal avec les
   // références d'origine, SI le montant remboursé est exactement celui du paiement
   // carte d'origine (un reversal annule toute la transaction) et qu'il n'a pas déjà
@@ -190,11 +195,23 @@ export default function Encaissement({ totalCts, idTicket, origineVenteId, carte
           </div>
         )}
 
+        {!comptoir && onEnvoyerComptoir && totalCts !== 0 && !moyen && parts.length === 0 && (
+          <button onClick={onEnvoyerComptoir} className="h-14 rounded-xl bg-[#8e5a1f] font-bold text-lg">
+            📤 Envoyer au comptoir (ticket en attente)
+          </button>
+        )}
+
         {totalCts !== 0 && !moyen && reste > 0 && (
           <div className="grid grid-cols-2 gap-3">
-            <button onClick={() => setMoyen("cash")} disabled={!partValide} className="h-20 rounded-2xl bg-[#2C7E3F] text-xl font-bold disabled:opacity-40">
-              💵 Cash{partCts !== montant && partValide ? ` ${ctsVersChf(partCts)}` : ""}
-            </button>
+            {comptoir ? (
+              <button onClick={() => setMoyen("cash")} disabled={!partValide} className="h-20 rounded-2xl bg-[#2C7E3F] text-xl font-bold disabled:opacity-40">
+                💵 Cash{partCts !== montant && partValide ? ` ${ctsVersChf(partCts)}` : ""}
+              </button>
+            ) : (
+              <div className="h-20 rounded-2xl border border-dashed border-[#3a3d42] flex flex-col items-center justify-center text-sm opacity-70 text-center px-2">
+                💵 Cash : au comptoir seulement
+              </div>
+            )}
             <button
               onClick={() => setMoyen("carte")}
               disabled={!carteDisponible || !partValide}
@@ -275,6 +292,7 @@ export default function Encaissement({ totalCts, idTicket, origineVenteId, carte
             serieTest={serieTest}
             onAnnule={() => { setMoyen(null); setManuel(false); }}
             secours={pilote}
+            seulMobile={!comptoir}
             onAccepte={(appareil, reference) =>
               remboursement
                 ? onValider([{ moyen: "carte", sens, montant_cts: montant, appareil, reference: reference || null }])
@@ -328,6 +346,7 @@ function TerminalExterne({
   remboursement,
   serieTest,
   secours,
+  seulMobile,
   onAccepte,
   onAnnule,
 }: {
@@ -335,10 +354,12 @@ function TerminalExterne({
   remboursement: boolean;
   serieTest: boolean;
   secours: boolean; // le relais est jumelé : la saisie manuelle au terminal fixe n'est qu'un secours
+  seulMobile: boolean; // poste non comptoir : seul le terminal mobile est proposé
   onAccepte: (appareil: AppareilTerminal, reference: string) => void;
   onAnnule: () => void;
 }) {
   const [appareil, setAppareil] = useState<AppareilTerminal>(() => {
+    if (seulMobile) return "mobile";
     try { return window.localStorage.getItem(CLE_APPAREIL) === "fixe" ? "fixe" : "mobile"; } catch { return "mobile"; }
   });
   const [reference, setReference] = useState("");
@@ -353,6 +374,9 @@ function TerminalExterne({
       {secours && !remboursement && (
         <div className="text-xs text-[#f4c27a] text-center">Saisie manuelle : terminal mobile, ou terminal fixe en SECOURS si le relais ne répond pas.</div>
       )}
+      {seulMobile ? (
+        <div className="text-center text-sm opacity-80">📱 Terminal mobile — le terminal fixe et le cash se font au comptoir</div>
+      ) : (
       <div className="grid grid-cols-2 gap-2">
         {(["mobile", "fixe"] as const).map((a) => (
           <button
@@ -364,6 +388,7 @@ function TerminalExterne({
           </button>
         ))}
       </div>
+      )}
       <div className="text-center text-lg">
         {remboursement
           ? <>Fais le <b>remboursement de {montant}</b> sur le terminal {appareil === "mobile" ? "mobile" : "fixe"}.</>
