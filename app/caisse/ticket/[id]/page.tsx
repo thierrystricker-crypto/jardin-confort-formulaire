@@ -54,7 +54,17 @@ type Ligne = {
   tranche?: string | null;
 };
 
-type Paiement = { moyen: "cash" | "carte"; sens: "encaissement" | "remboursement"; montant_cts: number; recu_cts: number | null; rendu_cts: number | null; simule: boolean };
+type CarteRef = { terminal?: string; appareil?: string | null; reference?: string | null; marque_libelle?: string | null; marque?: string | null; auth_code?: string | null };
+type Paiement = {
+  moyen: "cash" | "carte";
+  sens: "encaissement" | "remboursement";
+  montant_cts: number;
+  recu_cts: number | null;
+  rendu_cts: number | null;
+  simule: boolean;
+  carte_ref?: CarteRef | null;
+  ticket_carte?: string | null; // C2 : texte du terminal fixe piloté (numéro masqué)
+};
 
 const TITRES: Record<Vente["type"], string> = {
   vente: "",
@@ -213,7 +223,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
             <div className="t-ligne">
               <span>
                 {p.sens === "remboursement" ? "Remboursé " : ""}
-                {p.moyen === "cash" ? "Cash" : "Carte / TWINT"}
+                {p.moyen === "cash" ? "Cash" : p.carte_ref?.terminal === "pilote" && (p.carte_ref.marque_libelle || p.carte_ref.marque) ? (p.carte_ref.marque_libelle || p.carte_ref.marque) : "Carte / TWINT"}
                 {p.simule ? " (simulation)" : ""}
               </span>
               <span>{ctsVersChf(p.montant_cts)}</span>
@@ -224,6 +234,18 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
                 <div className="t-ligne t-petit"><span>  Rendu</span><span>{ctsVersChf(p.rendu_cts ?? 0)}</span></div>
               </>
             )}
+            {p.carte_ref?.terminal === "pilote" && p.carte_ref.reference && (
+              <div className="t-ligne t-petit"><span>  Réf. terminal {p.carte_ref.reference}</span><span>{p.carte_ref.auth_code ? `aut. ${p.carte_ref.auth_code}` : ""}</span></div>
+            )}
+          </div>
+        ))}
+
+        {/* ── Ticket carte du terminal fixe (C2) : le terminal n'a pas d'imprimante ── */}
+        {paiements.filter((p) => p.ticket_carte).map((p, i) => (
+          <div key={`tc-${i}`}>
+            <div className="t-sep" />
+            <div className="t-centre t-fort t-petit">{p.sens === "remboursement" ? "TICKET CARTE — ANNULATION" : "TICKET CARTE"}</div>
+            <pre style={{ fontFamily: "'Courier New', monospace", fontSize: 10, lineHeight: 1.25, whiteSpace: "pre-wrap", margin: "2px 0 0" }}>{p.ticket_carte}</pre>
           </div>
         ))}
 

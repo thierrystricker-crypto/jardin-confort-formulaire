@@ -33,6 +33,7 @@ export type PaiementSaisi = {
 type Props = {
   totalCts: number;
   idTicket: string | null; // uuid du ticket, connu avant l'encaissement : il relie l'opération terminal au ticket
+  origineVenteId?: string | null; // ticket d'origine d'un retour / d'une annulation (reversal au terminal fixe)
   carteDisponible: boolean;
   envoi: boolean;
   erreur: string;
@@ -46,7 +47,7 @@ type Props = {
 // saisie puis validée ; le ticket part à la base quand le reste tombe à zéro.
 // 🔴 Dès qu'une part CARTE est acceptée, l'argent est débité : la fenêtre ne se
 // ferme plus tant que l'encaissement n'est pas terminé (sinon : débit sans ticket).
-export default function Encaissement({ totalCts, idTicket, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, serieTest }: Props) {
+export default function Encaissement({ totalCts, idTicket, origineVenteId, carteDisponible, envoi, erreur, onValider, onFermer, onSuivi, serieTest }: Props) {
   const remboursement = totalCts < 0;
   const montant = Math.abs(totalCts);
   const [parts, setParts] = useState<PaiementSaisi[]>([]);
@@ -58,6 +59,31 @@ export default function Encaissement({ totalCts, idTicket, carteDisponible, envo
   const [manuel, setManuel] = useState(false);             // saisie manuelle (terminal mobile, ou secours)
   // Fenêtre montée sur un clic, jamais au rendu serveur : le localStorage est lisible ici.
   const [pilote] = useState(() => relaisActif(serieTest));
+  // Remboursement d'un ticket payé au terminal fixe piloté : reversal avec les
+  // références d'origine, SI le montant remboursé est exactement celui du paiement
+  // carte d'origine (un reversal annule toute la transaction) et qu'il n'a pas déjà
+  // été annulé. Sinon : remboursement manuel sur le terminal (retour partiel).
+  const [reversal, setReversal] = useState<RefsReversal | null>(null);
+  useEffect(() => {
+    if (!pilote || totalCts >= 0 || !origineVenteId) return;
+    let annule = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/caisse/ventes/${origineVenteId}`, { cache: "no-store" });
+        const j = (await r.json()) as { paiements?: { moyen: string; sens: string; montant_cts: number; carte_ref?: Record<string, string | null> | null }[] };
+        const p = (j.paiements ?? []).find(
+          (x) => x.moyen === "carte" && x.sens === "encaissement" && x.carte_ref?.terminal === "pilote" && x.montant_cts === -totalCts
+        );
+        const c = p?.carte_ref;
+        if (!c?.operation_id || !c.ref_number || !c.trx_ref_num || !c.auth_code) return;
+        const d = await fetch(`/api/caisse/terminal?origine=${c.operation_id}`, { cache: "no-store" });
+        const dj = (await d.json()) as { operations?: { evt: string }[] };
+        if (!d.ok || (dj.operations ?? []).some((o) => o.evt === "valide")) return; // déjà annulé au terminal
+        if (!annule) setReversal({ ref_number: c.ref_number, trx_ref_num: c.trx_ref_num, auth_code: c.auth_code, origine_operation_id: c.operation_id });
+      } catch { /* pas de reversal proposé : remboursement manuel */ }
+    })();
+    return () => { annule = true; };
+  }, [pilote, totalCts, origineVenteId]);
 
   const deja = parts.reduce((s, p) => s + p.montant_cts, 0);
   const reste = montant - deja;
@@ -226,7 +252,23 @@ export default function Encaissement({ totalCts, idTicket, carteDisponible, envo
           />
         )}
 
-        {moyen === "carte" && (!pilote || remboursement || manuel) && (
+        {moyen === "carte" && reversal && remboursement && !manuel && (
+          <TerminalPilote
+            idTicket={idTicket}
+            position={1}
+            montantCts={montant}
+            serieTest={serieTest}
+            reversal={reversal}
+            onOccupe={setPiloteOccupe}
+            onAnnule={() => setMoyen(null)}
+            onManuel={() => setManuel(true)}
+            onAccepte={(operationId) =>
+              onValider([{ moyen: "carte", sens, montant_cts: montant, appareil: "fixe", terminal: "pilote", operation_id: operationId, reference: null }])
+            }
+          />
+        )}
+
+        {moyen === "carte" && (!pilote || manuel || (remboursement && !reversal)) && (
           <TerminalExterne
             montantCts={remboursement ? montant : partCts}
             remboursement={remboursement}
@@ -355,6 +397,7 @@ function TerminalExterne({
 // demande la validation au terminal. Si l'enregistrement échoue, la caisse refuse
 // la validation : rien n'est débité. Sans décision, le relais refuse lui-même.
 type PhasePilote = "pret" | "envoi" | "suivi" | "enregistrement" | "incertain";
+type RefsReversal = { ref_number: string; trx_ref_num: string; auth_code: string; origine_operation_id: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -363,6 +406,7 @@ function TerminalPilote({
   position,
   montantCts,
   serieTest,
+  reversal,
   onAccepte,
   onAnnule,
   onManuel,
@@ -372,6 +416,7 @@ function TerminalPilote({
   position: number;
   montantCts: number;
   serieTest: boolean;
+  reversal?: RefsReversal; // annulation de la transaction d'origine (sans carte)
   onAccepte: (operationId: string) => void;
   onAnnule: () => void;
   onManuel: () => void;
@@ -398,7 +443,8 @@ function TerminalPilote({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           evt, operation_id: o.id, type: o.type, vente_id: idTicket, position,
-          montant_cts: o.auth?.montant_cts || o.montant_cts, auth: o.auth, ticket: o.ticket, poste: nomPoste(), ...extra,
+          montant_cts: o.auth?.montant_cts || o.montant_cts, auth: o.auth, ticket: o.ticket, poste: nomPoste(),
+          origine_operation_id: reversal?.origine_operation_id ?? null, ...extra,
         }),
       });
       if (res.ok) return null;
@@ -418,7 +464,12 @@ function TerminalPilote({
     const cle = `${idTicket}:${position}:${Math.random().toString(36).slice(2, 10)}`;
     let o: OperationRelais;
     try {
-      const r = await appelRelais<{ operation: OperationRelais }>("/debit", { methode: "POST", corps: { montant_cts: montantCts, cle } });
+      const r = reversal
+        ? await appelRelais<{ operation: OperationRelais }>("/reversal", {
+            methode: "POST",
+            corps: { montant_cts: montantCts, cle, ref_number: reversal.ref_number, trx_ref_num: reversal.trx_ref_num, auth_code: reversal.auth_code },
+          })
+        : await appelRelais<{ operation: OperationRelais }>("/debit", { methode: "POST", corps: { montant_cts: montantCts, cle } });
       o = r.operation;
     } catch (e) {
       setErreur((e as Error).message);
@@ -509,7 +560,9 @@ function TerminalPilote({
           Série TEST — essai RÉEL au terminal : la carte est vraiment débitée (annule-la ensuite)
         </div>
       )}
-      <div className="text-center text-sm opacity-80">🖥 Terminal fixe — piloté par la caisse</div>
+      <div className="text-center text-sm opacity-80">
+        🖥 Terminal fixe — piloté par la caisse{reversal ? ` · annulation de la transaction ${reversal.ref_number}` : ""}
+      </div>
 
       {phase === "pret" && (
         <>
@@ -518,7 +571,7 @@ function TerminalPilote({
             disabled={!idTicket}
             className="h-16 rounded-xl bg-[#2B8AD1] font-bold text-xl disabled:opacity-40"
           >
-            Envoyer {montant} au terminal
+            {reversal ? `Annuler ${montant} sur le terminal (sans carte)` : `Envoyer ${montant} au terminal`}
           </button>
           {op && op.finale && op.etape !== "valide" && (
             <div className="text-center text-[#f4c27a]">
@@ -549,7 +602,7 @@ function TerminalPilote({
 
       {phase === "enregistrement" && op && (
         <>
-          <div className="text-center text-lg text-[#7fd18b]">✅ Paiement accepté au terminal — enregistrement…</div>
+          <div className="text-center text-lg text-[#7fd18b]">✅ {reversal ? "Annulation acceptée" : "Paiement accepté"} au terminal — enregistrement…</div>
           <button onClick={() => void enregistrerValide(op)} className="h-12 rounded-xl bg-[#2C7E3F] font-semibold">
             Réessayer l&apos;enregistrement
           </button>

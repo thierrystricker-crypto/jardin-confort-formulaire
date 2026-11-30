@@ -22,6 +22,8 @@ import {
 } from "@/lib/terminal-relais";
 import { useChampSansMemoire } from "./champ";
 
+type Orphelin = { operation_id: string; type: string; montant_cts: number; ref_number: string | null; marque_libelle: string | null; vendeur_prenom: string | null; created_at: string };
+
 export default function RelaisPoste({ admin, serieTest }: { admin: boolean; serieTest: boolean }) {
   const [jumele, setJumele] = useState(false);
   const [port, setPort] = useState("");
@@ -31,6 +33,7 @@ export default function RelaisPoste({ admin, serieTest }: { admin: boolean; seri
   const [message, setMessage] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [edition, setEdition] = useState(false);
+  const [orphelins, setOrphelins] = useState<Orphelin[]>([]);
   const champPort = useChampSansMemoire();
   const champJeton = useChampSansMemoire();
 
@@ -39,6 +42,11 @@ export default function RelaisPoste({ admin, serieTest }: { admin: boolean; seri
     setJumele(j !== null);
     if (j) setPort(String(j.port));
     setTestReel(testReelAutorise());
+    // Paiements validés au terminal sans ticket (lu sur le serveur, pas sur le relais).
+    fetch("/api/caisse/terminal?orphelins=1", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j: { orphelins?: Orphelin[] }) => setOrphelins(j.orphelins ?? []))
+      .catch(() => {});
   }, []);
 
   async function tester() {
@@ -166,6 +174,22 @@ export default function RelaisPoste({ admin, serieTest }: { admin: boolean; seri
       )}
 
       {message && <div className="opacity-90">{message}</div>}
+
+      {orphelins.length > 0 && (
+        <div className="rounded-lg border border-[#c0392b] px-3 py-2 text-[#ff8a8a]">
+          <div className="font-semibold">⚠ {orphelins.length} opération(s) validée(s) au terminal sans ticket (7 derniers jours)</div>
+          <div className="text-xs opacity-90 mb-1">
+            Le client a payé (ou a été remboursé) mais aucun ticket ne le porte : refais le ticket correspondant, ou annule
+            l&apos;opération sur le terminal. Préviens l&apos;administrateur.
+          </div>
+          {orphelins.map((o) => (
+            <div key={o.operation_id} className="text-xs">
+              {new Date(o.created_at).toLocaleString("fr-CH", { timeZone: "Europe/Zurich" })} · {o.type === "reversal" ? "annulation" : "débit"} CHF{" "}
+              {(o.montant_cts / 100).toFixed(2)} · {o.marque_libelle ?? "carte"} · réf. {o.ref_number ?? "?"} · {o.vendeur_prenom ?? ""}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

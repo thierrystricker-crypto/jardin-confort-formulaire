@@ -56,6 +56,7 @@ type OperationTerminal = {
   marque: string | null;
   marque_libelle: string | null;
   brand_id: string | null;
+  origine_operation_id: string | null;
 };
 
 type ClientRow = {
@@ -117,7 +118,7 @@ export async function POST(request: NextRequest) {
         operationsVues.add(opId);
         const { data: ops, error: errOps } = await supabaseAdmin
           .from("caisse_terminal_operations")
-          .select("operation_id, evt, type, serie, vente_id, montant_cts, ref_number, trx_ref_num, auth_code, trx_seq_num, marque, marque_libelle, brand_id")
+          .select("operation_id, evt, type, serie, vente_id, montant_cts, ref_number, trx_ref_num, auth_code, trx_seq_num, marque, marque_libelle, brand_id, origine_operation_id")
           .eq("operation_id", opId);
         if (errOps) return NextResponse.json({ error: errOps.message }, { status: 500 });
         const liste = (ops ?? []) as OperationTerminal[];
@@ -129,6 +130,24 @@ export async function POST(request: NextRequest) {
             { error: "Paiement terminal introuvable ou non conforme (opération, ticket, montant) : rien n'est enregistré", code: "TERMINAL_NON_CONFORME" },
             { status: 409 }
           );
+        }
+        // Un reversal doit annuler un paiement piloté du ticket d'ORIGINE de ce retour.
+        if (auth.type === "reversal") {
+          const lignesE = Array.isArray(body.lignes) ? (body.lignes as { origine_vente_id?: unknown }[]) : [];
+          const origines = Array.from(new Set(lignesE.map((l) => l.origine_vente_id).filter((x): x is string => typeof x === "string" && UUID.test(x))));
+          const { data: payO } = origines.length && auth.origine_operation_id
+            ? await supabaseAdmin
+                .from("ventes_caisse_paiements")
+                .select("vente_id")
+                .in("vente_id", origines)
+                .eq("carte_ref->>operation_id", auth.origine_operation_id)
+            : { data: [] as { vente_id: string }[] };
+          if (!payO || !payO.length) {
+            return NextResponse.json(
+              { error: "Annulation terminal sans lien avec le ticket d'origine : rien n'est enregistré", code: "TERMINAL_NON_CONFORME" },
+              { status: 409 }
+            );
+          }
         }
         paiements.push({
           moyen,

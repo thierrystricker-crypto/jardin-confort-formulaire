@@ -7,7 +7,7 @@
 //   - reversal : accepté sans carte, exige les références d'origine (sinon 606) ;
 //   - abort pendant l'attente de carte → 405 ; aucune carte en trx-timeout → 605 ;
 //   - fermeture refusée (405 puis 506) si elle suit une exception de moins de 2 s (piège 11).
-// Montants spéciaux : 605 → aucune carte (délai) ; 611 → refus de la carte ; 9999 → jamais d'auth (pour l'abandon).
+// Montants spéciaux (multiples de 5 ct, comme les totaux de la caisse) : 605 → aucune carte (délai) ; 610 → refus de la carte ; 9995 → aucune carte (pour l'abandon).
 // Données de carte fictives (pour vérifier le masquage). Usage : node faux-mpd.js <port>
 
 const net = require('net');
@@ -67,8 +67,8 @@ net.createServer((sock) => {
       }
       const timeout = Number(attr(xml, 'trx-timeout')) * 1000;
       if (montant === 605) { enCours = { minuteur: setTimeout(() => { enCours = null; exception(605, 'Time-out du client'); }, timeout) }; return; }
-      if (montant === 9999) { enCours = { minuteur: setTimeout(() => { enCours = null; exception(605, 'Time-out du client'); }, timeout) }; return; }
-      if (montant === 611) { enCours = { minuteur: setTimeout(() => { enCours = null; exception(611, 'Paiement comptant ou autre carte'); }, 800) }; return; }
+      if (montant === 9995) { enCours = { minuteur: setTimeout(() => { enCours = null; exception(605, 'Time-out du client'); }, timeout) }; return; }
+      if (montant === 610) { enCours = { minuteur: setTimeout(() => { enCours = null; exception(611, 'Paiement comptant ou autre carte'); }, 800) }; return; }
       envoyer(`<device-msg id="" message-text="Pr&#233;senter la carte" />`);
       enCours = { minuteur: setTimeout(() => { enCours = null; status(2); auth(montant, 'debit'); }, 1000) };
     } else if (n === 'abort') {

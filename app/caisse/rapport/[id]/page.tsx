@@ -178,6 +178,17 @@ export default function RapportPage({ params }: { params: Promise<{ id: string }
           <span>{ctsVersChf(Object.values(r.total_par_canal ?? {}).reduce((s, v) => s + v, 0))}</span>
         </div>
 
+        {/* ── Terminal fixe piloté : détail par marque de carte (C2) ── */}
+        {r.carte_par_marque && r.carte_par_marque.length > 0 && (
+          <>
+            <div className="r-section">TERMINAL FIXE PAR MARQUE</div>
+            <div className="r-sous">Paiements pilotés par la caisse — remboursements déduits</div>
+            {r.carte_par_marque.map((m) => (
+              <div key={m.marque} className="r-ligne"><span>{m.marque} ({m.nb})</span><span>{ctsVersChf(m.montant_cts)}</span></div>
+            ))}
+          </>
+        )}
+
         {/* ── Espèces ── */}
         <div className="r-section">ESPÈCES</div>
         <div className="r-ligne"><span>Fond d&apos;ouverture</span><span>{ctsVersChf(es.fond_cts)}</span></div>

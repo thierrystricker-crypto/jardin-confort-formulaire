@@ -8,7 +8,11 @@
 //   🔴 L'événement 'auth' est écrit AVANT que la caisse demande la validation au
 //   terminal : si cette écriture échoue, la caisse refuse le paiement (rien débité).
 //   Un réessai réseau ne double rien (unique operation_id + evt).
-// GET ?vente_id=<uuid> → { operations } (lecture, pour la vérification et le reversal).
+// GET ?vente_id=<uuid>   → { operations } du ticket ;
+// GET ?origine=<op>      → { operations } qui annulent ce débit (reversal déjà fait ?) ;
+// GET ?orphelins=1       → { orphelins } : opérations VALIDÉES au terminal (7 derniers
+//                          jours, série courante) sans paiement de ticket — le client a
+//                          payé, ou été remboursé, mais aucun ticket ne le porte.
 //
 // Session caisse obligatoire : le vendeur vient du cookie signé, jamais du corps.
 
@@ -85,12 +89,52 @@ export async function POST(request: NextRequest) {
   return poserSession(NextResponse.json({ ok: true }), session);
 }
 
+const COLONNES =
+  "operation_id, evt, type, vente_id, position, montant_cts, ref_number, trx_ref_num, auth_code, marque, marque_libelle, engage_cts, origine_operation_id, vendeur_prenom, poste, created_at";
+
+type OpLue = { operation_id: string; evt: string; type: string; vente_id: string; montant_cts: number; ref_number: string | null; marque_libelle: string | null; vendeur_prenom: string | null; created_at: string };
+
 export async function GET(request: NextRequest) {
-  const venteId = request.nextUrl.searchParams.get("vente_id") ?? "";
+  const q = request.nextUrl.searchParams;
+
+  if (q.get("orphelins") === "1") {
+    const depuis = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const { data, error } = await supabaseAdmin
+      .from("caisse_terminal_operations")
+      .select(COLONNES)
+      .eq("evt", "valide")
+      .eq("serie", serieCaisse())
+      .gte("created_at", depuis)
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const ops = (data ?? []) as unknown as OpLue[];
+    if (!ops.length) return NextResponse.json({ orphelins: [] });
+    const { data: pay, error: errP } = await supabaseAdmin
+      .from("ventes_caisse_paiements")
+      .select("carte_ref")
+      .in("carte_ref->>operation_id", ops.map((o) => o.operation_id));
+    if (errP) return NextResponse.json({ error: errP.message }, { status: 500 });
+    const portees = new Set(((pay ?? []) as { carte_ref: { operation_id?: string } | null }[]).map((p) => p.carte_ref?.operation_id));
+    return NextResponse.json({ orphelins: ops.filter((o) => !portees.has(o.operation_id)) });
+  }
+
+  const origine = q.get("origine") ?? "";
+  if (OP.test(origine)) {
+    const { data, error } = await supabaseAdmin
+      .from("caisse_terminal_operations")
+      .select(COLONNES)
+      .eq("origine_operation_id", origine)
+      .order("created_at");
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ operations: data ?? [] });
+  }
+
+  const venteId = q.get("vente_id") ?? "";
   if (!UUID.test(venteId)) return NextResponse.json({ error: "vente_id invalide" }, { status: 400 });
   const { data, error } = await supabaseAdmin
     .from("caisse_terminal_operations")
-    .select("operation_id, evt, type, vente_id, position, montant_cts, ref_number, trx_ref_num, auth_code, marque, marque_libelle, engage_cts, origine_operation_id, created_at")
+    .select(COLONNES)
     .eq("vente_id", venteId)
     .order("created_at");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

@@ -93,7 +93,7 @@ async function attendreEtape(id, etapes, ms = 15000) {
   verifier('reversal avec fausses références → refusé (606)', op.etape === 'refuse' && op.erreur.code === '606', op);
 
   console.log('\nAbandon par la caisse, puis fermeture du tour juste après (piège 11)');
-  r = await api('POST', '/debit', { montant_cts: 9999, cle: 'vente-3:1' });
+  r = await api('POST', '/debit', { montant_cts: 9995, cle: 'vente-3:1' });
   await sleep(50); // abandon demandé AVANT l'envoi au terminal (pause après exception en cours)
   await api('POST', `/operation/${r.j.operation.id}/abandon`, {});
   op = await attendreEtape(r.j.operation.id, ['abandon', 'erreur']);
@@ -107,7 +107,7 @@ async function attendreEtape(id, etapes, ms = 15000) {
   r = await api('POST', '/debit', { montant_cts: 605, cle: 'vente-4:1' });
   op = await attendreEtape(r.j.operation.id, ['delai', 'erreur'], 20000);
   verifier('aucune carte → 605', op.etape === 'delai', op);
-  r = await api('POST', '/debit', { montant_cts: 611, cle: 'vente-5:1' });
+  r = await api('POST', '/debit', { montant_cts: 610, cle: 'vente-5:1' });
   op = await attendreEtape(r.j.operation.id, ['refuse', 'erreur'], 20000);
   verifier('carte refusée → 611', op.etape === 'refuse' && op.erreur.code === '611', op);
   r = await api('POST', '/debit', { montant_cts: 250, cle: 'vente-6:1' });
