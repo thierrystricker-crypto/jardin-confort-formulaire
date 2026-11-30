@@ -44,7 +44,7 @@ function prix(i: ItemRecherche): string {
 function BadgeStock({ item }: { item: ItemRecherche }) {
   const b = badgeStockPicker(item.stock, item.inventoryPolicy);
   return (
-    <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ background: b.couleur + "33", color: b.couleur }}>
+    <span className="text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" style={{ background: b.couleur + "33", color: b.couleur }}>
       {b.texte}
     </span>
   );
@@ -267,14 +267,14 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                   </a>
                 )}
               </div>
-              <div className={mode === "cartes" ? "grid grid-cols-3 lg:grid-cols-4 gap-2" : "flex flex-col gap-1"}>
+              <div className={mode === "cartes" ? "grid grid-cols-3 lg:grid-cols-5 gap-2" : "flex flex-col gap-1"}>
                 {groupeOuvert.variantes.map((it) => (
                   <TuileVariante key={it.id} item={it} compact={mode === "liste"} onAjouter={onAjouter} />
                 ))}
               </div>
             </div>
           ) : mode === "cartes" ? (
-            <div className="grid grid-cols-3 lg:grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 lg:grid-cols-5 gap-2">
               {groupes.map((g) => {
                 // Photo de la variante TROUVÉE (pas l'image principale du produit) et,
                 // s'il n'y en a qu'une, son nom : la carte dit ce qu'on va vendre.
@@ -294,8 +294,8 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
                       {seule ? titreVariante(seule) || "—" : `${g.variantes.length} variantes trouvées`}
                     </div>
                     <div className="text-xs opacity-70">{g.marque}</div>
-                    <div className="flex justify-between items-center text-sm gap-1">
-                      <span>
+                    <div className="flex flex-wrap justify-between items-center text-sm gap-x-1 gap-y-0.5">
+                      <span className="whitespace-nowrap">
                         {g.prixMin === g.prixMax ? g.prixMin.toFixed(2) : `${g.prixMin.toFixed(2)} – ${g.prixMax.toFixed(2)}`}
                         {g.promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
                       </span>
@@ -435,8 +435,9 @@ function TuileVariante({ item, compact, onAjouter }: { item: ItemRecherche; comp
       </div>
       <div className="text-sm leading-tight line-clamp-2">{nom}</div>
       <div className="text-xs opacity-60">{item.sku}{item.orderUnit && item.orderUnit > 1 ? ` · par ${item.orderUnit}` : ""}</div>
-      <div className="flex justify-between items-center text-sm">
-        <span>
+      {/* 5 colonnes : prix et pastille de stock passent sur deux lignes plutôt que de s'écraser. */}
+      <div className="flex flex-wrap justify-between items-center text-sm gap-x-1 gap-y-0.5">
+        <span className="whitespace-nowrap">
           {promo && <span className="line-through opacity-50 text-xs mr-1">{item.compareAtPrice}</span>}
           {prix(item)}
           {promo && <span className="ml-1 text-xs text-[#ff8a8a] font-semibold">Soldé</span>}
