@@ -91,13 +91,13 @@ export default function PanierVue({ panier, totaux, surbrillance, avis, onChange
             <div key={l.cle} className="relative">
             <button
               onClick={() => setEdition(l.cle)}
-              className={`text-left rounded-lg px-2 py-2 border grid grid-cols-[3.5rem_2.5rem_1fr_auto] gap-x-2 items-start ${
+              className={`w-full text-left rounded-lg px-2 py-1.5 border grid grid-cols-[3rem_2.25rem_1fr_auto] gap-x-1.5 items-start ${
                 surbrillance === l.cle ? "border-[#2B8AD1]" : aConfirmer ? "border-[#E67E22]" : "border-transparent"
               } ${retour ? "bg-[#3a1d1d]" : "bg-[#1f2125]"} hover:brightness-125`}
             >
               {/* Image de la variante (ou du produit) : repère visuel pour le vendeur. Une ligne
                   sans image (à la volée, retour rappelé) garde une case vide : colonnes alignées. */}
-              <span className="w-14 h-14 rounded-md bg-white overflow-hidden flex items-center justify-center">
+              <span className={`w-12 h-12 rounded-md overflow-hidden flex items-center justify-center ${l.image ? "bg-white" : "bg-[#2a2d31]"}`}>
                 {l.image ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={vignette(l.image)} alt="" loading="lazy" className="w-full h-full object-contain" />
