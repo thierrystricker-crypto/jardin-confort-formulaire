@@ -158,7 +158,7 @@ export default function Deverrouillage({ vendeurs, initialisation, onDeverrouill
 
       <div className="flex gap-4 text-sm opacity-70">
         <a href="/caisse/tickets" className="underline">Derniers tickets</a>
-        <a href="/dashboard" className="underline">← Dashboard</a>
+        <a href="/v2" className="underline">← Dashboard</a>
       </div>
     </div>
   );
