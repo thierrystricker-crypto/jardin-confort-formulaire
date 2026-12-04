@@ -600,7 +600,7 @@ export default function Caisse() {
             auto
           </label>
         </span>
-        <button onClick={ouvrirPaiementFiche} className="px-3 py-1.5 rounded-lg bg-[#2B8AD1] hover:brightness-110 font-semibold" title="Acompte ou solde d'une commande CMD-">
+        <button onClick={ouvrirPaiementFiche} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]" title="Acompte ou solde d'une commande CMD-">
           💳 Paiement fiche
         </button>
         <button onClick={() => { void chargerAttentes(); setAttenteOuverte(true); }} className="px-3 py-1.5 rounded-lg bg-[#2a2d31] hover:bg-[#33373c]">

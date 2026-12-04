@@ -76,6 +76,25 @@ export default function Recherche({ mode, onMode, onAjouter, focusSignal, onDeta
     champ.current?.focus();
   }, [focusSignal, mode]);
 
+  // Douchette sans cliquer dans le champ : une frappe « imprimable » faite
+  // ailleurs (après un clic sur une carte, un bouton…) est renvoyée ici, et le
+  // texte précédent est sélectionné pour être remplacé par le scan. Rien quand
+  // une fenêtre est ouverte par-dessus (encaissement, détail…) ni dans un autre champ.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key.length !== 1 || e.key === " " || e.ctrlKey || e.altKey || e.metaKey) return;
+      const cible = e.target as HTMLElement | null;
+      if (cible && (cible.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(cible.tagName))) return;
+      if (document.querySelector(".fixed.inset-0")) return;
+      const c = champ.current;
+      if (!c) return;
+      c.focus();
+      c.select();
+    };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, []);
+
   // Recherche texte (cartes / liste), 300 ms après la dernière frappe.
   useEffect(() => {
     if (mode === "codebarres") return;
