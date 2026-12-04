@@ -211,12 +211,24 @@ export default function Caisse() {
   // ── Inactivité : 5 minutes sans geste → verrouillage (le panier est gardé) ──
   useEffect(() => {
     if (!session) return;
+    let derniereProlongation = Date.now();
     const geste = () => { derniereActivite.current = Date.now(); };
     window.addEventListener("pointerdown", geste);
     window.addEventListener("keydown", geste);
     const t = window.setInterval(() => {
       // Jamais pendant un encaissement : une part carte peut déjà être débitée.
-      if (Date.now() - derniereActivite.current > INACTIVITE_MS && !envoi && !encaisser) void verrouiller();
+      if (Date.now() - derniereActivite.current > INACTIVITE_MS && !envoi && !encaisser) return void verrouiller();
+      // Le cookie de session (serveur) expire lui aussi après 5 minutes SANS appel
+      // qui le prolonge, et la recherche ou le panier n'en font aucun : sans ça, le
+      // vendeur était éjecté à l'encaissement alors qu'il travaillait. On le prolonge
+      // au plus une fois par minute tant que la caisse n'est pas inactive.
+      if (Date.now() - derniereProlongation >= 60000) {
+        derniereProlongation = Date.now();
+        void fetch("/api/caisse/session", { cache: "no-store" })
+          .then((r) => r.json())
+          .then((j: { session?: unknown }) => { if (j && j.session === null) void verrouiller(); })
+          .catch(() => { /* réseau : on réessaie au tour suivant */ });
+      }
     }, 15000);
     return () => {
       window.removeEventListener("pointerdown", geste);
