@@ -199,7 +199,7 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
                   <span className="text-xl font-bold">{cmd.numero}</span>
                   <span className="opacity-70 text-sm"> · {dateCourte(cmd.date_document)}{cmd.statut ? ` · ${cmd.statut}` : ""}{cmd.payment_mode ? ` · ${cmd.payment_mode}` : ""}</span>
                 </div>
-                <a href={`/dashboard/${cmd.slug}`} target="_blank" rel="noreferrer" className="text-sm underline opacity-80">Ouvrir la commande ↗</a>
+                <a href={`/v2/${cmd.slug}`} target="_blank" rel="noreferrer" className="text-sm underline opacity-80">Ouvrir la commande ↗</a>
               </div>
               <div className="text-lg">{nomClient(cmd.client)} <span className="opacity-60 text-sm">{[cmd.client.npa, cmd.client.ville].filter(Boolean).join(" ")}</span></div>
               <div className="text-sm opacity-80">
