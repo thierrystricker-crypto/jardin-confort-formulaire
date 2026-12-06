@@ -6,6 +6,9 @@
 // Utilisé par :
 //   GET /api/configurateur          → page /pages/configurer-mon-parasol (données + adresses du code)
 //   GET /api/configurateur/shopify  → relais des lectures produit de l'app (?view=cfgparasol, suggest)
+//                                     et, depuis le 06.12.2026, de la variante du configurateur Todus
+//                                     (?section_id=jc-kori-variante, fiches « todus-… » uniquement)
+//   GET /api/todus                  → vue plein écran du configurateur Todus Kori / Dongo
 //
 // Variables d'environnement (facultatives) :
 //   CONFIGURATEUR_SHOP_URL          adresse publique (défaut https://www.jardin-confort.ch)
@@ -56,7 +59,7 @@ export async function lireBoutique(cheminEtQuery: string): Promise<{ status: num
   throw new Error("Trop de redirections Shopify");
 }
 
-/** Chemin demandé par l'app → chemin autorisé (ou null). Seules deux lectures publiques sont relayées. */
+/** Chemin demandé par l'app → chemin autorisé (ou null). Seules trois lectures publiques sont relayées. */
 export function cheminAutorise(p: string): string | null {
   if (typeof p !== "string" || p.length > 400 || !p.startsWith("/")) return null;
   let u: URL;
@@ -68,6 +71,17 @@ export function cheminAutorise(p: string): string | null {
   if (u.origin !== new URL(SHOP_URL).origin) return null;
   const q = u.searchParams;
   const cles = [...q.keys()];
+
+  // 3. Configurateur Todus Kori / Dongo (06.12.2026) : variante résolue par les ids de valeurs d'option
+  //    /products/todus-…?option_values=<ids>&section_id=jc-kori-variante (JSON id / sku / prix)
+  const t = u.pathname.match(/^\/products\/(todus-[a-z0-9-]{1,200})$/);
+  if (t) {
+    if (q.get("section_id") !== "jc-kori-variante") return null;
+    if (cles.length !== 2 || cles.some((k) => k !== "section_id" && k !== "option_values")) return null;
+    const ov = q.get("option_values") || "";
+    if (!/^[0-9,]{1,200}$/.test(ov)) return null;
+    return `/products/${t[1]}?option_values=${ov}&section_id=jc-kori-variante`;
+  }
 
   // 1. Fiche produit en vue « cfgparasol » (JSON des variantes)
   // handle tel quel, encodé en %XX (certains handles Glatz contiennent « ® » : glatz-parasol-piazza%C2%AE)

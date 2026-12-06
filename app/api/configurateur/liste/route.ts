@@ -15,6 +15,7 @@
 //
 // Body : { ref, recap?, cree_par?, source?, lignes: [{ vid, q } | { sku, t, q, p }] }
 // 13.11.2026 : source "emu" = accords couleurs EMU (page /v2/emu) → nom « 🪑 Accords EMU · … ».
+// 06.12.2026 : source "todus" = configurateur canapé Todus Kori / Dongo (page /v2/todus) → « 🛋 Todus · … ».
 // Réponse : { id, nom, nb }
 //
 // Interne : non listée dans proxy.ts → protégée par le code d'équipe.
@@ -30,6 +31,7 @@ export const dynamic = "force-dynamic";
 
 const PREFIXE_NOM = "☂ Configurateur";
 const PREFIXE_EMU = "🪑 Accords EMU";
+const PREFIXE_TODUS = "🛋 Todus";
 const MAX_LIGNES = 60;
 
 type NodeVariant = {
@@ -133,8 +135,10 @@ export async function POST(request: NextRequest) {
     if (propres.length === 0) return NextResponse.json({ error: "Articles introuvables" }, { status: 400 });
 
     const emu = body.source === "emu";
-    const ref = texte(body.ref, 80) || (emu ? "Ensemble EMU" : "Parasol Glatz");
-    const nom = `${emu ? PREFIXE_EMU : PREFIXE_NOM} · ${ref} · ${heureZurich()}`.slice(0, 120);
+    const todus = body.source === "todus";
+    const ref = texte(body.ref, 80) || (emu ? "Ensemble EMU" : todus ? "Composition Todus" : "Parasol Glatz");
+    const prefixe = emu ? PREFIXE_EMU : todus ? PREFIXE_TODUS : PREFIXE_NOM;
+    const nom = `${prefixe} · ${ref} · ${heureZurich()}`.slice(0, 120);
     // Récapitulatif texte de l'app (sauts de ligne gardés) → notes de la liste
     const recap = typeof body.recap === "string" ? body.recap.replace(/[\u0000-\u0009\u000b-\u001f]/g, " ").slice(0, 1800) : "";
     const { data: liste, error } = await supabaseAdmin
