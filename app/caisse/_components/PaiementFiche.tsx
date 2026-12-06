@@ -13,9 +13,14 @@
 //    acomptes déjà versés. Un montant au-dessus de l'estimation est signalé,
 //    jamais bloqué (décision de Thierry, 29.11.2026).
 // 4. Le panier reçoit UNE ligne « fiche », seule sur son ticket.
+//
+// Commande MANUSCRITE (bon papier 5xxxx, migration 041) : on tape son numéro
+// dans le même champ. Elle n'existe pas dans l'app : le vendeur tape le nom du
+// client ; on montre seulement ce que la CAISSE a déjà encaissé sous ce numéro.
+// Solde : la case « vérifié » reste obligatoire.
 
 import { useEffect, useRef, useState } from "react";
-import { arrondi5, chfVersCts, ctsVersChf, type LigneCaisse, type TrancheFiche } from "@/lib/caisse";
+import { arrondi5, chfVersCts, ctsVersChf, estNumeroManuscrit, type LigneCaisse, type TrancheFiche } from "@/lib/caisse";
 import { nouvelleCle } from "./panier";
 import { CSS_SANS_AUTOFILL, useChampSansMemoire } from "./champ";
 
@@ -42,6 +47,12 @@ type EncaissementConnu = {
 };
 
 type Demande = { source: string; libelle: string; montant: number | null; cree_le: string | null };
+
+type Manuscrite = {
+  numero: string;
+  client: string | null; // dernier nom tapé sous ce numéro (pré-rempli, modifiable)
+  encaissements: { ticket: string; date: string | null; tranche: string | null; montant_cts: number; client: string | null }[];
+};
 
 type Commande = Resume & {
   payment_mode: string | null;
@@ -78,6 +89,8 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
   const [tranche, setTranche] = useState<TrancheFiche | null>(null);
   const [montant, setMontant] = useState("");
   const [verifie, setVerifie] = useState(false);
+  const [manuscrite, setManuscrite] = useState<Manuscrite | null>(null);
+  const [clientManuscrit, setClientManuscrit] = useState("");
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onFermer();
@@ -93,12 +106,17 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
     setTranche(null);
     setMontant("");
     setVerifie(false);
+    setManuscrite(null);
+    setClientManuscrit("");
     try {
       const res = await fetch(`/api/caisse/fiche?${params}`, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Erreur");
       if (json.commande) setCmd(json.commande as Commande);
-      else if (json.choix) setChoix({ liste: json.choix as Resume[], message: json.message ?? "" });
+      else if (json.manuscrite) {
+        setManuscrite(json.manuscrite as Manuscrite);
+        setClientManuscrit((json.manuscrite as Manuscrite).client ?? "");
+      } else if (json.choix) setChoix({ liste: json.choix as Resume[], message: json.message ?? "" });
     } catch (e) {
       setErreur((e as Error).message);
       saisieRef.current?.select();
@@ -116,11 +134,33 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
   const statutDouteux = /annul|refus|abandon/i.test(cmd?.statut ?? "");
   const depasse = montantFinal !== null && montantFinal > estimationCts;
   const pret = Boolean(cmd && tranche && montantFinal && montantFinal > 0 && (tranche === "acompte" || verifie));
+  const connusManuscritCts = (manuscrite?.encaissements ?? []).reduce((s, e) => s + e.montant_cts, 0);
+  const pretManuscrit = Boolean(
+    manuscrite && estNumeroManuscrit(manuscrite.numero) && clientManuscrit.trim().length >= 3 &&
+    tranche && montantFinal && montantFinal > 0 && (tranche === "acompte" || verifie)
+  );
 
   function choisirTranche(t: TrancheFiche) {
     setTranche(t);
     setVerifie(false);
     setMontant(t === "solde" && estimationCts > 0 ? ctsVersChf(estimationCts).replace(/'/g, "") : "");
+  }
+
+  function encaisserManuscrite() {
+    if (!manuscrite || !tranche || !montantFinal || !pretManuscrit) return;
+    onEncaisser({
+      cle: nouvelleCle(),
+      type: "fiche",
+      titre: `${tranche === "solde" ? "Paiement" : "Acompte"} commande manuscrite ${manuscrite.numero}`,
+      qty: 1,
+      prix_unitaire_cts: montantFinal,
+      rabais_ligne_cts: 0,
+      rabais_ligne_pct: null,
+      commande_slug: null,
+      commande_numero: manuscrite.numero,
+      tranche,
+      commande_client: clientManuscrit.trim().slice(0, 120),
+    });
   }
 
   function encaisser() {
@@ -159,14 +199,14 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
             autoFocus
             value={saisie}
             onChange={(e) => setSaisie(e.target.value)}
-            placeholder="Scanne un QR de la commande, ou tape le numéro (80666) / le nom du client"
+            placeholder="Scanne un QR de la commande, ou tape le numéro (80666, ou 5xxxx manuscrite) / le nom du client"
             className="flex-1 h-14 rounded-xl bg-[#1f2125] border border-[#3a3d42] px-4 text-xl outline-none focus:border-[#2B8AD1]"
           />
           <button type="submit" disabled={charge || !saisie.trim()} className="px-5 rounded-xl bg-[#2B8AD1] font-semibold disabled:opacity-40">
             {charge ? "…" : "Chercher"}
           </button>
         </form>
-        <div className="text-xs opacity-60">Commandes CMD- uniquement. Une offre DEV- doit d&apos;abord être transformée en commande.</div>
+        <div className="text-xs opacity-60">Commandes CMD-, ou commande manuscrite : tape son numéro 5xxxx. Une offre DEV- doit d&apos;abord être transformée en commande.</div>
 
         {erreur && <div className="rounded-lg bg-[#4a1f1f] px-3 py-2 text-sm">{erreur}</div>}
 
@@ -320,6 +360,102 @@ export default function PaiementFiche({ onFermer, onEncaisser }: { onFermer: () 
                 <button
                   onClick={encaisser}
                   disabled={!pret}
+                  className="h-16 rounded-xl bg-[#2C7E3F] text-xl font-bold disabled:opacity-40"
+                >
+                  {montantFinal ? `Encaisser CHF ${ctsVersChf(montantFinal)} →` : "Indique le montant"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {manuscrite && (
+          <div className="flex flex-col gap-3">
+            <div className="rounded-xl bg-[#1f2125] p-3 flex flex-col gap-2">
+              <div className="flex justify-between items-baseline gap-3">
+                <span className="text-xl font-bold">Commande manuscrite {manuscrite.numero}</span>
+                <span className="text-sm opacity-70">bon papier — pas dans l&apos;app</span>
+              </div>
+              <div className="flex gap-2 items-center">
+                <span className="w-28">Client</span>
+                <input
+                  {...champ}
+                  name={`${champ.name}-client`}
+                  autoFocus
+                  value={clientManuscrit}
+                  onChange={(e) => setClientManuscrit(e.target.value)}
+                  maxLength={120}
+                  placeholder="Nom et prénom du client (obligatoire)"
+                  className="flex-1 h-12 rounded-xl bg-[#2a2d31] border border-[#3a3d42] px-4 text-lg outline-none focus:border-[#2B8AD1]"
+                />
+              </div>
+              <div className="text-sm text-[#f4c27a]">
+                ⚠ Le total et les acomptes de cette commande ne sont pas connus de l&apos;app : vérifie sur le bon papier.
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#1f2125] p-3 flex flex-col gap-1 text-sm">
+              <div className="font-semibold">Déjà encaissé en caisse sous ce numéro</div>
+              {manuscrite.encaissements.length === 0 ? (
+                <div className="opacity-70">Rien — ce qui ne veut PAS dire que rien n&apos;a été payé (ancienne caisse, virement…).</div>
+              ) : (
+                <>
+                  {manuscrite.encaissements.map((e) => (
+                    <div key={e.ticket} className="flex justify-between gap-2">
+                      <span>{e.montant_cts < 0 ? "↩" : "✓"} {dateCourte(e.date)} · {e.tranche ?? "paiement"} · {e.ticket}{e.client ? ` · ${e.client}` : ""}</span>
+                      <span className="tabular-nums">{ctsVersChf(e.montant_cts)}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between font-semibold border-t border-[#3a3d42] pt-1">
+                    <span>Total en caisse</span>
+                    <span className="tabular-nums">CHF {ctsVersChf(connusManuscritCts)}</span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => { setTranche("acompte"); setVerifie(false); }}
+                className={`h-14 rounded-xl font-semibold ${tranche === "acompte" ? "bg-[#2B8AD1]" : "bg-[#1f2125] hover:bg-[#33373c]"}`}
+              >
+                Acompte fiche
+              </button>
+              <button
+                onClick={() => { setTranche("solde"); setVerifie(false); }}
+                className={`h-14 rounded-xl font-semibold ${tranche === "solde" ? "bg-[#2B8AD1]" : "bg-[#1f2125] hover:bg-[#33373c]"}`}
+              >
+                Paiement fiche (solde)
+              </button>
+            </div>
+
+            {tranche && (
+              <div className="flex flex-col gap-2">
+                <div className="flex gap-2 items-center">
+                  <span className="w-28">Montant</span>
+                  <input
+                    {...champ}
+                    name={`${champ.name}-mm`}
+                    value={montant}
+                    onChange={(e) => setMontant(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && encaisserManuscrite()}
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    className="flex-1 h-14 rounded-xl bg-[#1f2125] border border-[#3a3d42] px-4 text-2xl outline-none focus:border-[#2B8AD1]"
+                  />
+                </div>
+                {saisieCts !== null && montantFinal !== null && montantFinal !== saisieCts && (
+                  <div className="text-sm opacity-80">Arrondi aux 5 centimes : {ctsVersChf(montantFinal)}</div>
+                )}
+                {tranche === "solde" && (
+                  <label className="flex gap-2 items-start rounded-lg px-3 py-2 cursor-pointer bg-[#7a4a10]">
+                    <input type="checkbox" checked={verifie} onChange={(e) => setVerifie(e.target.checked)} className="mt-1 w-5 h-5" />
+                    <span>J&apos;ai vérifié sur le bon papier et avec le client le total et les acomptes déjà versés.</span>
+                  </label>
+                )}
+                {clientManuscrit.trim().length < 3 && <div className="text-sm text-[#ff8a8a]">Indique le nom et le prénom du client.</div>}
+                <button
+                  onClick={encaisserManuscrite}
+                  disabled={!pretManuscrit}
                   className="h-16 rounded-xl bg-[#2C7E3F] text-xl font-bold disabled:opacity-40"
                 >
                   {montantFinal ? `Encaisser CHF ${ctsVersChf(montantFinal)} →` : "Indique le montant"}

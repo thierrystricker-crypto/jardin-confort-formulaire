@@ -78,6 +78,7 @@ type LigneTicket = {
   commande_slug: string | null;
   commande_numero: string | null;
   tranche: "acompte" | "solde" | null;
+  commande_client?: string | null;
 };
 
 export default function Caisse() {
@@ -347,6 +348,7 @@ export default function Caisse() {
         commande_slug: l.commande_slug,
         commande_numero: l.commande_numero,
         tranche: l.tranche,
+        commande_client: l.commande_client ?? null,
       };
       lignes.push(recalculerLigne(base));
     }
