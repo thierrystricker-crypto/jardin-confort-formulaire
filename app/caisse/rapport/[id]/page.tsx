@@ -150,7 +150,7 @@ export default function RapportPage({ params }: { params: Promise<{ id: string }
 
         {/* ── Paiements fiche : hors CA ── */}
         <div className="r-section">PAIEMENTS FICHE</div>
-        <div className="r-sous">Acomptes et soldes de commandes CMD- — HORS CA</div>
+        <div className="r-sous">Acomptes et soldes de commandes CMD- et manuscrites 5xxxx — HORS CA</div>
         <div className="r-ligne"><span>Tickets</span><span>{fi.nb_tickets}</span></div>
         <div className="r-ligne r-total"><span>Total</span><span>{ctsVersChf(fi.total_cts)}</span></div>
         {canaux(fi.par_canal).map(([c, v]) => (
@@ -161,7 +161,7 @@ export default function RapportPage({ params }: { params: Promise<{ id: string }
             <div className="r-sep" />
             {fi.liste.map((f) => (
               <div key={f.ticket} className="r-ligne r-petit">
-                <span>{f.commande ?? "?"} · {f.tranche === "solde" ? "solde" : "acompte"} · {f.ticket}</span>
+                <span>{f.commande ?? "?"}{f.commande && !f.commande.startsWith("CMD-") ? " (manuscrite)" : ""} · {f.tranche === "solde" ? "solde" : "acompte"} · {f.ticket}</span>
                 <span>{ctsVersChf(f.montant_cts)}</span>
               </div>
             ))}

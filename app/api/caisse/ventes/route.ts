@@ -228,6 +228,11 @@ export async function POST(request: NextRequest) {
       if (c) {
         clientSnapshot = { nom: c.client_nom, prenom: c.client_prenom, societe: c.client_societe, npa: c.client_npa, ville: c.client_ville, source: "commande" };
       }
+    } else if (fiche && !clientSnapshot && !fiche.commande_slug) {
+      // Fiche MANUSCRITE (bon papier 5xxxx, migration 041) : le nom tapé par le
+      // vendeur (une annulation le reprend de son ticket d'origine).
+      const nomManuscrit = typeof fiche.commande_client === "string" ? fiche.commande_client.trim().slice(0, 120) : "";
+      if (nomManuscrit) clientSnapshot = { nom: nomManuscrit, source: "fiche_manuscrite" };
     }
 
     const charge = {

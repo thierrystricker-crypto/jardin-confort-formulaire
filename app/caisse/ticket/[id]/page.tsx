@@ -52,6 +52,7 @@ type Ligne = {
   type?: string;
   commande_numero?: string | null;
   tranche?: string | null;
+  commande_slug?: string | null;
 };
 
 type CarteRef = { terminal?: string; appareil?: string | null; reference?: string | null; marque_libelle?: string | null; marque?: string | null; auth_code?: string | null };
@@ -188,6 +189,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
           // relève de la comptabilité).
           <div key={l.position} style={{ marginBottom: 3 }}>
             <div className="t-fort">{l.tranche === "solde" ? "Paiement" : "Acompte"} sur commande {l.commande_numero}</div>
+            {!l.commande_slug && <div className="t-petit">Commande manuscrite</div>}
             <div className="t-ligne t-petit">
               <span>{l.qty < 0 ? "Annulation du paiement" : "Montant encaissé ce jour"}</span>
               <span className="t-fort" style={{ fontSize: 11.5 }}>{ctsVersChf(l.qty * l.prix_unitaire_cts)}</span>

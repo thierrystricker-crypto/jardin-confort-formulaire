@@ -21,6 +21,8 @@ export const TVA_CAISSE_TAUX = 8.1;
 
 // "fiche" (migration 038) : paiement d'un acompte ou du solde d'une commande
 // CMD- — seule ligne du ticket, sans rabais ni stock, qty = 1 (ou -1 à l'annulation).
+// Migration 041 : ou d'une commande MANUSCRITE (bon papier 5xxxx, hors app) :
+// pas de slug, numéro 5xxxx et nom du client tapés (commande_client).
 export type TypeLigneCaisse = "shopify" | "libre" | "fiche";
 export type TrancheFiche = "acompte" | "solde";
 
@@ -59,9 +61,14 @@ export type LigneCaisse = {
   commande_slug?: string | null;
   commande_numero?: string | null;
   tranche?: TrancheFiche | null;
-  commande_client?: string | null;   // nom du client de la commande — écran seulement
+  commande_client?: string | null;   // nom du client : écran (CMD-) ; enregistré pour une fiche manuscrite (041)
   url_fiche?: string | null;         // fiche publiée sur le webshop — écran seulement
 };
+
+/** Numéro d'une commande manuscrite (bon papier) : 5 chiffres, de 50000 à 59999. */
+export function estNumeroManuscrit(numero: string | null | undefined): boolean {
+  return /^5\d{4}$/.test((numero ?? "").trim());
+}
 
 /** true si le panier est un paiement fiche (une seule ligne, type "fiche"). */
 export function estPaiementFiche(lignes: LigneCaisse[]): boolean {
@@ -299,6 +306,8 @@ export function ligneVersRpc(l: LigneCaisse): Record<string, unknown> {
     commande_slug: l.type === "fiche" ? l.commande_slug ?? null : null,
     commande_numero: l.type === "fiche" ? l.commande_numero ?? null : null,
     tranche: l.type === "fiche" ? l.tranche ?? null : null,
+    // Fiche manuscrite (041) seulement : le nom tapé du client.
+    commande_client: l.type === "fiche" && !l.commande_slug ? (l.commande_client ?? "").trim().slice(0, 120) || null : null,
   };
 }
 
@@ -332,6 +341,8 @@ const MESSAGES_RPC: Record<string, string> = {
   LIGNE_FICHE_INVALIDE: "Montant du paiement fiche invalide (multiple de 5 centimes, sans rabais).",
   TRANCHE_INVALIDE: "Choisir acompte ou solde.",
   COMMANDE_INVALIDE: "Commande introuvable, ou ce n'est pas une commande CMD-.",
+  NUMERO_MANUSCRIT_INVALIDE: "Numéro de commande manuscrite invalide : 5 chiffres, de 50000 à 59999.",
+  CLIENT_MANUSCRIT_OBLIGATOIRE: "Commande manuscrite : le nom du client est obligatoire.",
   REMBOURSEMENT_FICHE_SANS_TICKET: "Un paiement fiche ne se rembourse que depuis son ticket (Derniers tickets → Retour / annuler).",
   // Sessions de caisse (C4, migration 039)
   CAISSE_NON_OUVERTE: "La caisse n'est pas ouverte : ouvre-la (fond 1 200.–) avant d'encaisser.",

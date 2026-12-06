@@ -8,6 +8,10 @@
 //   q = « Dupuis Mag » (QR « nom du client » de la commande) ou un nom tapé
 //       → { choix: [...] } : les commandes de ce client, à choisir.
 //   ?slug=… → { commande } directement (après un choix).
+//   q = « 50123 » (5 chiffres commençant par 5) et AUCUNE CMD-50123 dans l'app
+//       → { manuscrite } : commande MANUSCRITE (bon papier, migration 041) :
+//         numéro, dernier nom de client tapé, et ce que la CAISSE a déjà
+//         encaissé sous ce numéro (série courante). Rien d'autre n'est connu.
 //
 // 🔴 SEULES LES COMMANDES « CMD- » (type_document = 'Commande'). Un DEV- est
 // refusé avec un message : l'offre doit d'abord devenir une commande.
@@ -16,7 +20,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
-import { lireSession } from "@/lib/caisse-session";
+import { lireSession, serieCaisse } from "@/lib/caisse-session";
 import { lireDemandesEnAttente, lireEncaissements } from "@/lib/encaissements";
 
 export const dynamic = "force-dynamic";
@@ -82,6 +86,42 @@ async function detail(c: CommandeRow) {
   };
 }
 
+type LigneFicheRow = { vente_id: string; total_ligne_cts: number; tranche: string | null; commande_client: string | null };
+type VenteRow = { id: string; numero: string; payee_at: string | null };
+
+/** Commande manuscrite (041) : ce que la caisse a déjà encaissé sous ce numéro. */
+async function manuscrite(numero: string) {
+  const { data, error } = await supabaseAdmin
+    .from("ventes_caisse_lignes")
+    .select("vente_id, total_ligne_cts, tranche, commande_client")
+    .eq("type", "fiche")
+    .eq("commande_numero", numero)
+    .is("commande_slug", null)
+    .limit(200);
+  if (error) throw new Error(error.message);
+  const lignes = (data ?? []) as LigneFicheRow[];
+  const ventes = new Map<string, VenteRow>();
+  const ids = Array.from(new Set(lignes.map((l) => l.vente_id)));
+  if (ids.length) {
+    const { data: vs, error: e2 } = await supabaseAdmin
+      .from("ventes_caisse")
+      .select("id, numero, payee_at")
+      .in("id", ids)
+      .eq("serie", serieCaisse());
+    if (e2) throw new Error(e2.message);
+    for (const v of (vs ?? []) as VenteRow[]) ventes.set(v.id, v);
+  }
+  const encaissements = lignes
+    .filter((l) => ventes.has(l.vente_id))
+    .map((l) => {
+      const v = ventes.get(l.vente_id) as VenteRow;
+      return { ticket: v.numero, date: v.payee_at, tranche: l.tranche, montant_cts: l.total_ligne_cts, client: l.commande_client };
+    })
+    .sort((a, b) => String(a.date ?? "").localeCompare(String(b.date ?? "")));
+  const derniers = encaissements.filter((e) => e.client);
+  return { numero, client: derniers.length ? derniers[derniers.length - 1].client : null, encaissements };
+}
+
 function refusNonCommande(c: CommandeRow): string | null {
   if (c.type_document !== "Commande" || !(c.numero_affiche ?? "").toUpperCase().startsWith("CMD-")) {
     return `${c.numero_affiche ?? "Ce document"} n'est pas une commande CMD- : transforme d'abord l'offre en commande.`;
@@ -128,6 +168,8 @@ export async function GET(request: NextRequest) {
         .limit(5);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       const rows = (data ?? []) as unknown as CommandeRow[];
+      // 5xxxx sans CMD- correspondante : commande MANUSCRITE (bon papier, 041).
+      if (!rows.length && /^5\d{4}$/.test(brut)) return NextResponse.json({ manuscrite: await manuscrite(brut) });
       if (!rows.length) return NextResponse.json({ error: `Aucune commande ${num}.` }, { status: 404 });
       if (rows.length > 1) {
         // numero_affiche n'est pas unique : on ne choisit pas à la place du vendeur.
