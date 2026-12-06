@@ -188,8 +188,12 @@ export default function TodusApp() {
     }
   };
 
+  // 07.12.2026 : on DÉMONTE l'iframe avant de relire. Sinon elle était remontée cachée
+  // (display:none) avec la même vue : l'app se lançait dans une fenêtre de 0 × 0 px, et comme la
+  // vue relue est identique, srcDoc ne changeait pas et rien ne la relançait → écran blanc.
   const relire = () => {
     setEtat("chargement");
+    setDoc("");
     setListe(null);
     setEssai((n) => n + 1);
   };
@@ -362,7 +366,8 @@ export default function TodusApp() {
         </div>
       )}
 
-      {doc && (
+      {/* L'iframe n'existe que quand la vue est prête : l'app ne démarre jamais dans un cadre caché */}
+      {doc && etat === "pret" && (
         <iframe
           key={`${coll}-${essai}`}
           ref={frameRef}
@@ -373,7 +378,7 @@ export default function TodusApp() {
           sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
           style={{
-            display: etat === "pret" ? "block" : "none",
+            display: "block",
             width: "100%",
             height: "calc(100vh - 170px)",
             minHeight: 640,
