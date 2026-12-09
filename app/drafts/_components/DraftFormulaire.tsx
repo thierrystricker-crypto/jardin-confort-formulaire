@@ -972,6 +972,25 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
   // Cellule « # » commune aux trois types de ligne (article, commentaire,
   // média) : le repère de position, puis les deux flèches. `screenOnly` :
   // elles ne doivent jamais sortir à l'impression.
+  // Glisser-déposer des lignes (09.12.2026) : la ligne n'est pas « attrapable »
+  // quand le clic part d'un champ de saisie. Sinon, placer le curseur ou
+  // sélectionner du texte à la souris déplaçait la ligne entière. `draggable`
+  // est posé directement sur l'élément : aucun rendu React supplémentaire.
+  function bloquerDragDepuisChamp(e: React.MouseEvent<HTMLTableRowElement>) {
+    const cible = e.target as HTMLElement;
+    e.currentTarget.draggable = !cible.closest("input, textarea, select, [contenteditable='true']");
+  }
+
+  // Hauteur d'une ligne commentaire : suit le texte. `recalculer` = repartir de
+  // zéro (à la frappe) ; sinon on ne fait qu'agrandir, pour ne pas écraser une
+  // hauteur réglée à la main avec la poignée.
+  function ajusterHauteurCommentaire(el: HTMLTextAreaElement, recalculer: boolean) {
+    if (recalculer) el.style.height = "auto";
+    if (recalculer || el.scrollHeight > el.clientHeight) {
+      el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + "px";
+    }
+  }
+
   function renderTdNum(id: string, idx: number, libelle: React.ReactNode) {
     return (
       <td className="td-num">
@@ -2718,6 +2737,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                       <tr
                         key={line.id}
                         draggable
+                        onMouseDown={bloquerDragDepuisChamp}
                         onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", line.id); setDraggedLineId(line.id); }}
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => { e.preventDefault(); const from = e.dataTransfer.getData("text/plain") || draggedLineId; if (from) reorderLines(from, line.id); setDraggedLineId(null); }}
@@ -2777,6 +2797,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                     <tr
                       key={line.id}
                       draggable
+                      onMouseDown={bloquerDragDepuisChamp}
                       onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", line.id); setDraggedLineId(line.id); }}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={(e) => { e.preventDefault(); const from = e.dataTransfer.getData("text/plain") || draggedLineId; if (from) reorderLines(from, line.id); setDraggedLineId(null); }}
@@ -2792,11 +2813,21 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                       {isComment ? (
                         /* ── Ligne commentaire : s'étend sur toute la largeur ── */
                         <td colSpan={7} className="td-comment-cell">
-                          <input
+                          {/* Textarea (et non input) depuis le 09.12.2026 : le texte passe
+                              à la ligne, la zone grandit avec lui et reste agrandissable.
+                              Le commentaire reste sur UNE ligne dans les données (documents,
+                              export) : le retour à la ligne n'est que visuel. */}
+                          <textarea
                             className="jc-cell-input jc-comment-input"
                             value={line.title}
                             placeholder="Commentaire, note ou texte libre…"
-                            onChange={(e) => updateLine(line.id, { title: e.target.value })}
+                            rows={1}
+                            ref={(el) => { if (el) ajusterHauteurCommentaire(el, false); }}
+                            onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+                            onChange={(e) => {
+                              updateLine(line.id, { title: e.target.value.replace(/[\r\n]+/g, " ") });
+                              ajusterHauteurCommentaire(e.target, true);
+                            }}
                           />
                         </td>
                       ) : (
@@ -4448,7 +4479,14 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
           border-color: rgba(168,85,247,0.22) !important;
         }
         .jc-comment-input {
+          display: block;
           width: 100%;
+          min-height: 36px;
+          line-height: 1.4;
+          resize: vertical;
+          overflow: hidden;
+          white-space: pre-wrap;
+          word-break: break-word;
           font-style: italic;
           color: var(--text-muted) !important;
           background: transparent !important;
