@@ -1,5 +1,6 @@
 // app/api/clients/[id]/route.ts
 // GET  — détail client + historique offres + commandes Shopify + brouillons en cours (10.10.2026)
+//        + tickets de caisse (09.12.2026)
 // PATCH — modifier client
 
 import { NextRequest, NextResponse } from "next/server"
@@ -99,11 +100,22 @@ export async function GET(
     }
     brouillons.sort((x, y) => (y.updated_at || "").localeCompare(x.updated_at || ""))
 
+    // Tickets de caisse (09.12.2026). Rattachés par client_id — la clé étrangère
+    // de ventes_caisse — et jamais par e-mail : un ticket est une preuve, son
+    // client ne se devine pas. La série TEST (preview) est exclue. Lecture seule.
+    const { data: ticketsCaisse } = await supabaseAdmin
+      .from("ventes_caisse")
+      .select("id, numero, type, vendeur_prenom, total_cts, payee_at")
+      .eq("client_id", id)
+      .eq("test", false)
+      .order("payee_at", { ascending: false })
+
     return NextResponse.json({
       client,
       offres,
       commandesShopify: commandesShopify || [],
       brouillons,
+      ticketsCaisse: ticketsCaisse || [],
     })
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 })
