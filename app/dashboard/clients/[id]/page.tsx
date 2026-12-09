@@ -81,6 +81,27 @@ type Brouillon = {
   nb_articles: number | null
 }
 
+// Ticket de caisse (TKT-) rattaché à la fiche par client_id (09.12.2026).
+type TicketCaisse = {
+  id: string
+  numero: string
+  type: string
+  vendeur_prenom: string | null
+  total_cts: number
+  payee_at: string | null
+}
+
+const LIBELLE_TICKET: Record<string, string> = {
+  vente: "Vente", retour: "Retour", echange: "Échange", annulation: "Annulation", paiement_fiche: "Paiement fiche",
+}
+
+function fmtDateHeure(iso: string | null) {
+  if (!iso) return "—"
+  return new Date(iso).toLocaleString("fr-CH", {
+    timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+  })
+}
+
 type CommandeShopify = {
   id: number
   shopify_order_id: string
@@ -424,6 +445,7 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
   const [offres, setOffres] = useState<Offre[]>([])
   const [commandesShopify, setCommandesShopify] = useState<CommandeShopify[]>([])
   const [brouillons, setBrouillons] = useState<Brouillon[]>([])
+  const [ticketsCaisse, setTicketsCaisse] = useState<TicketCaisse[]>([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -452,6 +474,7 @@ export default function ClientDetailPage({ params }: { params: Promise<{ id: str
         setOffres(json.offres || [])
         setCommandesShopify(json.commandesShopify || [])
         setBrouillons(json.brouillons || [])
+        setTicketsCaisse(json.ticketsCaisse || [])
         try {
           const fRes = await fetch(`/api/clients/${id}/factures`)
           if (fRes.ok) {
@@ -1052,6 +1075,50 @@ function copyAddress(type: "facturation" | "livraison") {
                           <a href={`/drafts/${b.slug}/editer`} target="_blank" rel="noopener noreferrer"
                             className="rounded-lg border border-white/10 bg-[#34383d] px-3 py-1.5 text-xs text-zinc-100 hover:bg-[#40454b]">
                             Ouvrir
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* TICKETS DE CAISSE (09.12.2026) — affichés seulement s'il y en a */}
+          {ticketsCaisse.length > 0 && (
+            <section className="rounded-2xl border border-white/10 bg-[#2a2d31] p-6">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <h2 className="text-xl font-semibold">
+                  🧾 Tickets de caisse <span className="ml-1 text-base font-normal text-zinc-400">({ticketsCaisse.length})</span>
+                </h2>
+                <span className="text-xs text-zinc-500">Ventes et paiements au magasin</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full border-collapse text-sm">
+                  <thead className="bg-black/10 text-left text-zinc-400">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">N°</th>
+                      <th className="px-4 py-3 font-medium">Type</th>
+                      <th className="px-4 py-3 font-medium">Date</th>
+                      <th className="px-4 py-3 font-medium">Vendeur</th>
+                      <th className="px-4 py-3 font-medium text-right">Montant</th>
+                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ticketsCaisse.map((t, idx) => (
+                      <tr key={t.id}
+                        className={`border-t border-white/5 text-zinc-200 ${idx % 2 === 0 ? "bg-white/[0.02]" : "bg-white/[0.04]"}`}>
+                        <td className="px-4 py-3 font-semibold text-zinc-100">{t.numero}</td>
+                        <td className="px-4 py-3 text-zinc-400">{LIBELLE_TICKET[t.type] || t.type}</td>
+                        <td className="px-4 py-3 text-zinc-400">{fmtDateHeure(t.payee_at)}</td>
+                        <td className="px-4 py-3 text-zinc-400">{t.vendeur_prenom || "—"}</td>
+                        <td className="px-4 py-3 text-right font-medium text-zinc-100">{fmtMoney(t.total_cts / 100)}</td>
+                        <td className="px-4 py-3 text-right">
+                          <a href={`/caisse/ticket/${t.id}`} target="_blank" rel="noopener noreferrer"
+                            className="rounded-lg border border-white/10 bg-[#34383d] px-3 py-1.5 text-xs text-zinc-100 hover:bg-[#40454b]">
+                            Voir
                           </a>
                         </td>
                       </tr>
