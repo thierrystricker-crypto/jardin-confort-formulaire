@@ -2815,17 +2815,16 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                         <td colSpan={7} className="td-comment-cell">
                           {/* Textarea (et non input) depuis le 09.12.2026 : le texte passe
                               à la ligne, la zone grandit avec lui et reste agrandissable.
-                              Le commentaire reste sur UNE ligne dans les données (documents,
-                              export) : le retour à la ligne n'est que visuel. */}
+                              Entrée insère un vrai retour à la ligne, enregistré dans le
+                              texte ; les documents l'affichent via lib/texte-multiligne. */}
                           <textarea
                             className="jc-cell-input jc-comment-input"
                             value={line.title}
                             placeholder="Commentaire, note ou texte libre…"
                             rows={1}
                             ref={(el) => { if (el) ajusterHauteurCommentaire(el, false); }}
-                            onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                             onChange={(e) => {
-                              updateLine(line.id, { title: e.target.value.replace(/[\r\n]+/g, " ") });
+                              updateLine(line.id, { title: e.target.value });
                               ajusterHauteurCommentaire(e.target, true);
                             }}
                           />
@@ -3169,7 +3168,8 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                     rows={1}
                     value={servicePrices[cleLib] || ""}
                     ref={(el) => { if (el && el.scrollHeight > el.clientHeight) el.style.height = el.scrollHeight + "px"; }}
-                    onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); /* libelle sur une seule ligne (documents, export) : le retour a la ligne n'est que visuel */ }}
+                    /* Entree insere un vrai retour a la ligne (09.12.2026) : les documents
+                       l'affichent via lib/texte-multiligne, l'export WinBiz le remplace par un espace. */
                     onChange={(e) => {
                       const v = e.target.value;
                       // Ecrire un libelle coche le service : sinon le prix reste grise.

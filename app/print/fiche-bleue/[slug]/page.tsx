@@ -14,6 +14,7 @@
 
 import React, { useEffect, useState } from "react";
 import { infoService, texteMontantService, servicesPersoActifs } from "@/lib/service-affichage";
+import { avecRetours } from "@/lib/texte-multiligne";
 import {
   PrintData, QuoteLine,
   serviceOptions, formatMoney, formatDate,
@@ -648,7 +649,7 @@ export default function PrintFicheBleueSlug({ params }: { params: Promise<{ slug
                   if (line.type === "comment") {
                     return (
                       <tr key={line.id} className="fb-tr-comment">
-                        <td colSpan={7}>💬 {line.title || <em style={{opacity: 0.6}}>(commentaire vide)</em>}</td>
+                        <td colSpan={7}>💬 {avecRetours(line.title) || <em style={{opacity: 0.6}}>(commentaire vide)</em>}</td>
                       </tr>
                     );
                   }
@@ -742,7 +743,7 @@ export default function PrintFicheBleueSlug({ params }: { params: Promise<{ slug
                   <div className="fb-services-list">
                     {activeServices.map((srv, i) => (
                       <div key={i} className="fb-services-list-row">
-                        <span>↳ {srv.label}</span>
+                        <span>↳ {avecRetours(srv.label)}</span>
                         <span style={{fontWeight: 700}}>{texteMontantService(srv, formatMoney)}</span>
                       </div>
                     ))}
