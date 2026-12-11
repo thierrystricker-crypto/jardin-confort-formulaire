@@ -9,6 +9,7 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import { infoService, texteMontantService, servicesPersoActifs, totalServicesPerso } from "@/lib/service-affichage";
+import { avecRetours } from "@/lib/texte-multiligne";
 
 const THEME  = "#2b8ad1";
 const BLACK  = "#000000";
@@ -1304,7 +1305,7 @@ export default function PrintFicheTravail({ params }: { params: Promise<{ slug: 
               if (line.type === "comment") {
                 return (
                   <tr key={line.id} className="tr-comment">
-                    <td colSpan={7}>💬 {line.title || <em style={{opacity:0.6}}>(commentaire vide)</em>}</td>
+                    <td colSpan={7}>💬 {avecRetours(line.title) || <em style={{opacity:0.6}}>(commentaire vide)</em>}</td>
                   </tr>
                 );
               }
@@ -1514,7 +1515,7 @@ export default function PrintFicheTravail({ params }: { params: Promise<{ slug: 
                     </tr>
                     {activeServices.map((srv, i) => (
                       <tr key={i}>
-                        <td className="pt-sub">↳ {srv.label}</td>
+                        <td className="pt-sub">↳ {avecRetours(srv.label)}</td>
                         <td className="pt-value" style={{fontSize:10.5}}>
                           {texteMontantService(srv, formatMoney)}
                         </td>

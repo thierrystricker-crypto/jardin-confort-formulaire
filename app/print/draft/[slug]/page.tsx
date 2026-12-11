@@ -21,6 +21,7 @@
 
 import React, { useEffect, useState } from "react";
 import { infoService, texteMontantService, servicesPersoActifs } from "@/lib/service-affichage";
+import { avecRetours } from "@/lib/texte-multiligne";
 import MoodboardPlanche from "@/components/MoodboardPlanche";
 import { lireReglagesMoodboard, type ReglagesMoodboard, type ResultatMoodboard } from "@/lib/moodboard";
 import {
@@ -509,7 +510,7 @@ export default function PrintDraftSlug({ params }: { params: Promise<{ slug: str
               if (line.type === "comment") {
                 return (
                   <tr key={line.id} className="tr-comment">
-                    <td colSpan={5} className="td-comment">{line.title}</td>
+                    <td colSpan={5} className="td-comment">{avecRetours(line.title)}</td>
                   </tr>
                 );
               }
@@ -598,7 +599,7 @@ export default function PrintDraftSlug({ params }: { params: Promise<{ slug: str
                     </tr>
                     {activeServices.map((srv, i) => (
                       <tr key={i}>
-                        <td className="pt-label pt-sub">↳ {srv.label}</td>
+                        <td className="pt-label pt-sub">↳ {avecRetours(srv.label)}</td>
                         <td className="pt-value" style={{fontSize:11}}>
                           {texteMontantService(srv, formatMoney)}
                         </td>

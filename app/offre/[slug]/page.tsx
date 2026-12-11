@@ -4,6 +4,7 @@
 // Layout : colonne gauche sticky (résumé + boutons) | colonne droite (infos → articles → totaux → signature)
 
 import { infoService, texteMontantService, estCodeServicePerso, cleLibelleServicePerso } from "@/lib/service-affichage";
+import { avecRetours } from "@/lib/texte-multiligne";
 import { dateExpirationOffre } from "@/lib/validite-offre";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -995,7 +996,7 @@ useEffect(() => {
                     if (line.type === "comment") return (
                       <tr key={line.id}>
                         <td colSpan={5} style={{ padding: "10px 24px", fontStyle: "italic", color: C.grey, fontSize: 14, background: "#EEF4FB", borderTop: `1px solid ${C.border}` }}>
-                          {line.title}
+                          {avecRetours(line.title)}
                         </td>
                       </tr>
                     );
@@ -1116,7 +1117,7 @@ useEffect(() => {
                       <div style={{ padding: "8px 24px 2px", fontSize: 12, fontWeight: 700, color: C.grey, textTransform: "uppercase", letterSpacing: "0.05em" }}>Services inclus</div>
                       {activeServices.map(srv => (
                         <div key={srv.code} style={{ display: "flex", justifyContent: "space-between", padding: "5px 24px 5px 36px", fontSize: 14, gap: 16, alignItems: "flex-start" }}>
-                          <span style={{ color: C.grey, flex: 1, minWidth: 0 }}>↳ {srv.label}</span>
+                          <span style={{ color: C.grey, flex: 1, minWidth: 0 }}>↳ {avecRetours(srv.label)}</span>
                           <span style={{ flexShrink: 0, whiteSpace: "nowrap" }}>{texteMontantService(srv, fmt)}</span>
                         </div>
                       ))}

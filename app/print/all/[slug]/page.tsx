@@ -21,6 +21,7 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import { infoService, texteMontantService, servicesPersoActifs } from "@/lib/service-affichage";
+import { avecRetours } from "@/lib/texte-multiligne";
 import { estProlongee, formatJourCH } from "@/lib/validite-offre";
 import {
   PrintData, QuoteLine, AmbianceImage,
@@ -958,7 +959,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
               if (line.type === "comment") {
                 return (
                   <tr key={line.id} className="ft-tr-comment">
-                    <td colSpan={7}>💬 {line.title || <em style={{opacity:0.6}}>(commentaire vide)</em>}</td>
+                    <td colSpan={7}>💬 {avecRetours(line.title) || <em style={{opacity:0.6}}>(commentaire vide)</em>}</td>
                   </tr>
                 );
               }
@@ -1119,7 +1120,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
                   <>
                     <tr><td className="ft-pt-label">Services</td><td className="ft-pt-value" style={{fontSize:11, fontStyle:"italic", color:"#888"}}>inclus</td></tr>
                     {activeServices.map((srv, i) => (
-                      <tr key={i}><td className="ft-pt-sub">↳ {srv.label}</td><td className="ft-pt-value" style={{fontSize:10.5}}>{texteMontantService(srv, formatMoney)}</td></tr>
+                      <tr key={i}><td className="ft-pt-sub">↳ {avecRetours(srv.label)}</td><td className="ft-pt-value" style={{fontSize:10.5}}>{texteMontantService(srv, formatMoney)}</td></tr>
                     ))}
                   </>
                 )}
@@ -1315,7 +1316,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
               if (line.type === "comment") {
                 return (
                   <tr key={line.id} className="cc-tr-comment">
-                    <td colSpan={5} className="cc-td-comment">{line.title}</td>
+                    <td colSpan={5} className="cc-td-comment">{avecRetours(line.title)}</td>
                   </tr>
                 );
               }
@@ -1461,7 +1462,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
                     </tr>
                     {activeServices.map((srv, i) => (
                       <tr key={i}>
-                        <td className="cc-pt-label cc-pt-sub">↳ {srv.label}</td>
+                        <td className="cc-pt-label cc-pt-sub">↳ {avecRetours(srv.label)}</td>
                         <td className="cc-pt-value" style={{fontSize:11}}>
                           {texteMontantService(srv, formatMoney)}
                         </td>
@@ -1837,7 +1838,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
               if (line.type === "comment") {
                 return (
                   <tr key={line.id} className="bl-tr-comment">
-                    <td colSpan={3} className="bl-td-comment">{line.title}</td>
+                    <td colSpan={3} className="bl-td-comment">{avecRetours(line.title)}</td>
                   </tr>
                 );
               }
@@ -1874,7 +1875,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
             <div className="bl-services-title">Services inclus</div>
             <div className="bl-services-list">
               {activeServicesNoPrice.map((srv, i) => (
-                <div key={i}>↳ {srv.label}</div>
+                <div key={i}>↳ {avecRetours(srv.label)}</div>
               ))}
             </div>
           </div>
@@ -2025,7 +2026,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
                     if (line.type === "comment") {
                       return (
                         <tr key={line.id} className="fb-tr-comment-bleue">
-                          <td colSpan={7}>💬 {line.title || <em style={{opacity: 0.6}}>(commentaire vide)</em>}</td>
+                          <td colSpan={7}>💬 {avecRetours(line.title) || <em style={{opacity: 0.6}}>(commentaire vide)</em>}</td>
                         </tr>
                       );
                     }
@@ -2116,7 +2117,7 @@ export default function PrintAllPage({ params }: { params: Promise<{ slug: strin
                     <div className="fb-services-list">
                       {activeServices.map((srv, i) => (
                         <div key={i} className="fb-services-list-row">
-                          <span>↳ {srv.label}</span>
+                          <span>↳ {avecRetours(srv.label)}</span>
                           <span style={{fontWeight: 700}}>{texteMontantService(srv, formatMoney)}</span>
                         </div>
                       ))}

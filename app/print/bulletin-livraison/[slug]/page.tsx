@@ -21,6 +21,7 @@ import {
   serviceOptions, formatDate,
 } from "@/lib/jc-print-types";
 import { servicesPersoActifs } from "@/lib/service-affichage";
+import { avecRetours } from "@/lib/texte-multiligne";
 
 const THEME  = "#2b8ad1";
 const BLACK  = "#000000";
@@ -723,7 +724,7 @@ export default function PrintBulletinLivraisonSlug({ params }: { params: Promise
               if (line.type === "comment") {
                 return (
                   <tr key={line.key} className={`tr-comment ${rowCls}`}>
-                    <td colSpan={3} className="td-comment">{line.title}</td>
+                    <td colSpan={3} className="td-comment">{avecRetours(line.title)}</td>
                     {editCell}
                   </tr>
                 );
@@ -799,7 +800,7 @@ export default function PrintBulletinLivraisonSlug({ params }: { params: Promise
             <div className="doc-services-title">Services inclus</div>
             <div className="doc-services-list">
               {activeServices.map((srv, i) => (
-                <div key={i}>↳ {srv.label}</div>
+                <div key={i}>↳ {avecRetours(srv.label)}</div>
               ))}
             </div>
           </div>
