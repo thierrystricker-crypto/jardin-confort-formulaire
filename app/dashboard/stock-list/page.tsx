@@ -269,6 +269,13 @@ export default function StockListPage() {
   // Panier : restauré depuis le navigateur, ou chargé depuis ?liste=<id>
   // (lien « Ouvrir dans Stock list » de la page Listes d'achat).
   useEffect(() => {
+    // ?q=<référence> : recherche posée à l'ouverture (lien « Chercher dans la
+    // Stock list » du lecteur de listes de prix).
+    const qInitial = (new URLSearchParams(window.location.search).get("q") || "").trim().slice(0, 80);
+    if (qInitial) {
+      setQ(qInitial);
+      setMarque(""); // une référence se cherche chez tous les fournisseurs
+    }
     const idListe = new URLSearchParams(window.location.search).get("liste");
     if (idListe) {
       fetch(`/api/listes-achat/${idListe}`)

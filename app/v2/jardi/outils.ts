@@ -24,6 +24,7 @@ export const THEMES: Theme[] = [
   { cle: "delais", libelle: "Délais", icone: "⏱", test: (o) => o.startsWith("delai_") },
   { cle: "stats", libelle: "Statistiques", icone: "📊", test: (o) => o.startsWith("stats_") },
   { cle: "listes", libelle: "Listes d'achat", icone: "🛒", test: (o) => o.startsWith("liste_achat") },
+  { cle: "prix", libelle: "Listes de prix", icone: "📑", test: (o) => o.startsWith("liste_prix") },
 ];
 
 const AUTRES: Theme = { cle: "autres", libelle: "Autres", icone: "🔧", test: () => true };
