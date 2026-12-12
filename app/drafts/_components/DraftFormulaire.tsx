@@ -9,6 +9,7 @@ import { isStockCritical } from "@/lib/jc-print-types";
 import { manqueNumero, adresseLivraisonEffective } from "@/lib/adresse-utils";
 import { badgeStockPicker } from "@/lib/badge-stock-picker";
 import ShopifyPickerEtendu from "@/components/ShopifyPickerEtendu";
+import VaBienAvecOffre, { type SourceVaBienAvec } from "@/components/VaBienAvecOffre";
 import {
   cleModeService, cleValeurService, type ModeService,
   codesServicesPerso, prochainCodeServicePerso, cleLibelleServicePerso, clesServicePerso,
@@ -50,6 +51,7 @@ type ShopifyItem = {
   vendor?: string;
   productImage?: string;
   has3d?: boolean;                 // modèle 3D dans l'index (badge « 3D », planner)
+  productId?: string;              // gid de la fiche produit — « Va bien avec » (12.12.2026)
 };
 
 // Badge de stock du picker (P1-47) : deplace dans lib/badge-stock-picker.ts
@@ -356,7 +358,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
   const [remarks, setRemarks]           = useState("");
   const [notesInternes, setNotesInternes] = useState("");
   const [ambianceImages, setAmbianceImages] = useState<{id: string; dataUrl: string; legende: string}[]>([]);
-  const [leadTime, setLeadTime]         = useState("25-30 jours");
+  const [leadTime, setLeadTime]         = useState("Dès disponible");
   const [validiteDuree, setValiditeDuree] = useState("30 jours");
   const [accesLivraison, setAccesLivraison] = useState("");
   // Planche couleurs et matières (12.10.2026) — décochée par défaut.
@@ -384,6 +386,10 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
   const [filterInStock, setFilterInStock]   = useState(false);
   // Vue etendue du picker Shopify (panneau plein ecran, meme recherche).
   const [pickerEtendu, setPickerEtendu]     = useState(false);
+  // « ✨ Va bien avec » (12.12.2026) : fenetre des articles recommandes par
+  // Shopify, ouverte a la demande depuis une ligne ou un resultat de recherche.
+  // Jamais enregistre dans le document.
+  const [vaBienAvec, setVaBienAvec]         = useState<SourceVaBienAvec | null>(null);
   // Badge 3D des lignes : cle "gid|sku" -> modele 3D dans l'index (lecture seule,
   // jamais enregistre dans le document : la 3D peut arriver apres l'offre).
   const [cache3d, setCache3d]               = useState<Record<string, boolean>>({});
@@ -1269,7 +1275,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
     setLivrTel(""); setLivrRue(""); setLivrRue2(""); setLivrNumero(""); setLivrNpa(""); setLivrVille("");
     setLines([]); setDiscount("0");
     setDiscountPercent("0"); setRemarks(""); setNotesInternes(""); setAmbianceImages([]);
-    setLeadTime("25-30 jours"); setValiditeDuree("30 jours"); setAccesLivraison(""); setRoundingStr("");
+    setLeadTime("Dès disponible"); setValiditeDuree("30 jours"); setAccesLivraison(""); setRoundingStr("");
     setEnabledServices({ ...initialEnabledServices }); setServicePrices({ ...initialServicePrices });
     setUndoSnapshot(null); setShowResetConfirm(false);
     // Mode brouillon : on quitte aussi l'édition courante et on retourne à /drafts/nouveau
@@ -2582,6 +2588,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                               )}
                             </div>
                             <a href={item.productUrl} target="_blank" rel="noopener noreferrer" className="jc-shopify-open-link">Ouvrir sur la boutique ↗</a>
+                            <button type="button" className="jc-shopify-reco-link" title="Articles connexes et accessoires proposés par Shopify" onClick={() => setVaBienAvec({ productId: item.productId, variantId: item.id, titre: item.variant })}>✨ Va bien avec</button>
                             {/* Délai de livraison basé sur les tags */}
                             {item.stock !== null && item.stock < 1 && item.inventoryPolicy === "CONTINUE"
                               && item.delaiLivraison && item.delaiLivraison !== "Sur commande" && (
@@ -3026,6 +3033,16 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                       )}
 
                       <td className="screenOnly">
+                        {/* « Va bien avec » sur sa propre rangée, AU-DESSUS : une 4e icône
+                            sur la rangée poussait la corbeille hors de l'écran. */}
+                        {line.type === "product" && line.shopifyVariantId && (
+                          <div className="jc-action-btns jc-action-btns-reco">
+                            <button
+                              className="jc-reco-btn" title="✨ Va bien avec : articles connexes et accessoires proposés par Shopify"
+                              onClick={() => setVaBienAvec({ variantId: line.shopifyVariantId, titre: line.title })}
+                            >✨</button>
+                          </div>
+                        )}
                         <div className="jc-action-btns">
                           <button
                             className="jc-dup-btn" title="Dupliquer à l'identique"
@@ -3406,6 +3423,8 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                                   <div style={{ fontSize: 10, fontWeight: 600, color: "#3b82f6", marginTop: 2 }}>Vente par {item.orderUnit} pièces (même couleur)</div>
                                 ) : null}
                               </div>
+                              <button type="button" className="jc-reco-btn" title="✨ Va bien avec : articles connexes et accessoires proposés par Shopify"
+                                onClick={(e) => { e.stopPropagation(); setVaBienAvec({ productId: item.productId, variantId: item.id, titre: item.variant }); }}>✨</button>
                               <button onClick={(e) => { e.stopPropagation(); addShopifyItem(item); }}
                                 style={{ flexShrink: 0, background: "var(--accent)", color: "white", border: "none", borderRadius: 8, padding: "6px 12px", fontSize: 18, cursor: "pointer" }}>+</button>
                             </div>
@@ -3575,7 +3594,19 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
         error={shopifyError}
         onAdd={addShopifyItem}
         flashId={flashProductId}
+        onReco={(item, titre) => setVaBienAvec({ productId: item.productId, variantId: item.id, titre: titre ?? item.variant })}
       />
+
+      {/* « ✨ Va bien avec » — par-dessus le formulaire ou la vue etendue. L'ajout
+          passe par addShopifyItem, comme tous les pickers. Ecran uniquement. */}
+      {vaBienAvec && (
+        <VaBienAvecOffre
+          source={vaBienAvec}
+          onClose={() => setVaBienAvec(null)}
+          onAdd={addShopifyItem}
+          flashId={flashProductId}
+        />
+      )}
 
       {/* ── Modal de transformation brouillon → offre ──
           Montée conditionnellement, alimentée par le state local du formulaire.
@@ -4618,6 +4649,25 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
           transition: all 0.15s;
         }
         .jc-dup-btn:hover { background: rgba(96,165,250,0.22); }
+
+        /* ── BOUTON « VA BIEN AVEC » (lignes Shopify et picker) ── */
+        .jc-reco-btn {
+          width: 34px; height: 34px; flex-shrink: 0;
+          display: inline-flex; align-items: center; justify-content: center;
+          background: rgba(234,179,8,0.1);
+          border: 1px solid rgba(234,179,8,0.3);
+          border-radius: var(--radius-sm);
+          font-size: 15px; cursor: pointer;
+          transition: all 0.15s;
+        }
+        .jc-reco-btn:hover { background: rgba(234,179,8,0.24); }
+        .jc-action-btns-reco { margin-bottom: 6px; }
+        .jc-shopify-reco-link {
+          background: transparent; border: none; padding: 0; margin-top: 2px;
+          font-size: 11px; font-weight: 600; color: #d9a514;
+          text-align: left; cursor: pointer;
+        }
+        .jc-shopify-reco-link:hover { text-decoration: underline; }
 
         /* ── BOUTON DUPLIQUER COMME MODÈLE (lignes Shopify uniquement) ── */
         .jc-template-btn {

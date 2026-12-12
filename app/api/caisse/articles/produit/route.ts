@@ -14,11 +14,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { shopifyAdminGraphQL } from "@/lib/shopify-stock";
 import { chfVersCts } from "@/lib/caisse";
+import { recommandationsProduit } from "@/lib/recommandations-produits";
 
 export const dynamic = "force-dynamic";
 
-const SHOP = process.env.SHOPIFY_STORE_DOMAIN;
-const STOREFRONT_TOKEN = process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN;
 const MAX_PAGES = 4; // 4 × 250 variantes
 
 type VarianteAdmin = {
@@ -45,15 +44,6 @@ type ProduitAdmin = {
   variants: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: VarianteAdmin[] };
 };
 
-type Reco = {
-  id: string;
-  title: string;
-  vendor: string | null;
-  onlineStoreUrl: string | null;
-  featuredImage: { url: string } | null;
-  priceRange: { minVariantPrice: { amount: string }; maxVariantPrice: { amount: string } };
-};
-
 function orderUnit(tags: string[]): number | null {
   for (const t of tags) {
     const m = /^orderunit(\d{1,2})$/.exec(t.trim().toLowerCase());
@@ -62,45 +52,8 @@ function orderUnit(tags: string[]): number | null {
   return null;
 }
 
-async function recommandations(productId: string): Promise<Reco[]> {
-  if (!SHOP || !STOREFRONT_TOKEN) return [];
-  const champs = `id title vendor onlineStoreUrl featuredImage { url } priceRange { minVariantPrice { amount } maxVariantPrice { amount } }`;
-  const res = await fetch(`https://${SHOP}/api/2026-04/graphql.json`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Shopify-Storefront-Access-Token": STOREFRONT_TOKEN },
-    body: JSON.stringify({
-      query: `query reco($id: ID!) {
-        lies: productRecommendations(productId: $id, intent: RELATED) { ${champs} }
-        complementaires: productRecommendations(productId: $id, intent: COMPLEMENTARY) { ${champs} }
-      }`,
-      variables: { id: productId },
-    }),
-    cache: "no-store",
-  });
-  const json = (await res.json()) as { data?: { lies?: Reco[] | null; complementaires?: Reco[] | null }; errors?: unknown };
-  if (!res.ok || json.errors) throw new Error("Recommandations Shopify indisponibles");
-  // Les compléments d'abord (ce qui va AVEC l'article), puis les produits proches.
-  const vus = new Set<string>([productId]);
-  const out: Reco[] = [];
-  for (const r of [...(json.data?.complementaires ?? []), ...(json.data?.lies ?? [])]) {
-    if (vus.has(r.id)) continue;
-    vus.add(r.id);
-    out.push(r);
-  }
-  return out.slice(0, 12);
-}
-
-function versReco(r: Reco) {
-  return {
-    id: r.id,
-    titre: r.title,
-    marque: r.vendor ?? "",
-    url: r.onlineStoreUrl,
-    image: r.featuredImage?.url ?? "",
-    prix_min_cts: chfVersCts(r.priceRange.minVariantPrice.amount),
-    prix_max_cts: chfVersCts(r.priceRange.maxVariantPrice.amount),
-  };
-}
+// Les recommandations (« Va bien avec ») vivent dans lib/recommandations-produits.ts
+// depuis le 12.12.2026 : partagées avec le formulaire d'offre.
 
 export async function GET(request: NextRequest) {
   const productId = request.nextUrl.searchParams.get("productId") ?? "";
@@ -113,7 +66,7 @@ export async function GET(request: NextRequest) {
   // sans relire les variantes du produit (un appel Storefront, rapide).
   if (request.nextUrl.searchParams.get("reco") === "seul") {
     try {
-      return NextResponse.json({ recommandations: (await recommandations(productId)).map(versReco) });
+      return NextResponse.json({ recommandations: await recommandationsProduit(productId) });
     } catch (e) {
       return NextResponse.json({ recommandations: [], erreur_reco: (e as Error).message });
     }
@@ -179,7 +132,7 @@ export async function GET(request: NextRequest) {
 
     if (avecReco) {
       try {
-        reponse.recommandations = (await recommandations(productId)).map(versReco);
+        reponse.recommandations = await recommandationsProduit(productId);
       } catch (e) {
         reponse.recommandations = [];
         reponse.erreur_reco = (e as Error).message;

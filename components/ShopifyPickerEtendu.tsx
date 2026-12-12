@@ -73,6 +73,9 @@ type Props<T extends PickerEtenduItem> = {
   error: string;
   onAdd: (item: T) => void;
   flashId: string | null;
+  // « ✨ Va bien avec » (12.12.2026) : optionnel — sans lui, pas de bouton.
+  // `titre` : le nom de la fiche quand le bouton est sur la carte PRODUIT.
+  onReco?: (item: T, titre?: string) => void;
 };
 
 
@@ -116,6 +119,7 @@ export default function ShopifyPickerEtendu<T extends PickerEtenduItem>({
   error,
   onAdd,
   flashId,
+  onReco,
 }: Props<T>) {
   const [vue, setVue] = useState<Vue>("produits");
   const [tri, setTri] = useState<Tri>("pertinence");
@@ -353,7 +357,25 @@ export default function ShopifyPickerEtendu<T extends PickerEtenduItem>({
                         {g.nbInconnus > 0 && <span><span className="jcx-dot" style={{ background: COULEURS_STOCK.inconnu }} />{g.nbInconnus} à vérifier</span>}
                       </div>
                     </div>
-                    <div className="jcx-voir">Voir les variantes</div>
+                    <div className="jcx-voir">
+                      Voir les variantes
+                      {/* span et non button : la carte entiere est deja un bouton. */}
+                      {onReco && g.variantes[0] && (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className="jcx-reco jcx-reco-produit"
+                          title="Va bien avec : articles connexes et accessoires proposés par Shopify"
+                          onClick={(e) => { e.stopPropagation(); onReco(g.variantes[0], g.titre); }}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter" && e.key !== " ") return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onReco(g.variantes[0], g.titre);
+                          }}
+                        >✨ Va avec</span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
@@ -379,7 +401,7 @@ export default function ShopifyPickerEtendu<T extends PickerEtenduItem>({
               ) : (
                 <div className="jcx-grid">
                   {variantesGroupe.map((item) => (
-                    <CarteVariante key={item.id} item={item} flash={flashId === item.id} ajouts={ajouts[item.id] ?? 0} onAdd={ajouter} masquerProduit />
+                    <CarteVariante key={item.id} item={item} flash={flashId === item.id} ajouts={ajouts[item.id] ?? 0} onAdd={ajouter} onReco={onReco} masquerProduit />
                   ))}
                 </div>
               )}
@@ -390,7 +412,7 @@ export default function ShopifyPickerEtendu<T extends PickerEtenduItem>({
           {vue === "variantes" && variantesVisibles.length > 0 && (
             <div className="jcx-grid">
               {variantesVisibles.map((item) => (
-                <CarteVariante key={item.id} item={item} flash={flashId === item.id} ajouts={ajouts[item.id] ?? 0} onAdd={ajouter} />
+                <CarteVariante key={item.id} item={item} flash={flashId === item.id} ajouts={ajouts[item.id] ?? 0} onAdd={ajouter} onReco={onReco} />
               ))}
             </div>
           )}
@@ -479,6 +501,9 @@ export default function ShopifyPickerEtendu<T extends PickerEtenduItem>({
         .jcx-add { margin-left: auto; background: var(--accent); color: #fff; border: none; border-radius: 10px; padding: 8px 16px; font-size: 14px; font-weight: 700; cursor: pointer; }
         .jcx-add:hover { background: var(--accent-h); }
         .jcx-deja { font-size: 12px; font-weight: 700; color: var(--ok); }
+        .jcx-reco { background: transparent; border: none; padding: 0; font-size: 12px; font-weight: 600; color: #d9a514; cursor: pointer; white-space: nowrap; }
+        .jcx-reco:hover { text-decoration: underline; }
+        .jcx-voir { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
         .jcx-fil { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
         .jcx-fil-titre { font-size: 18px; font-weight: 800; }
@@ -500,12 +525,14 @@ function CarteVariante<T extends PickerEtenduItem>({
   flash,
   ajouts,
   onAdd,
+  onReco,
   masquerProduit,
 }: {
   item: T;
   flash: boolean;
   ajouts: number;
   onAdd: (item: T) => void;
+  onReco?: (item: T) => void;
   masquerProduit?: boolean;
 }) {
   const b = badgeStockPicker(item.stock, item.inventoryPolicy);
@@ -537,6 +564,9 @@ function CarteVariante<T extends PickerEtenduItem>({
       </div>
       <div className="jcx-actions">
         <a href={item.productUrl} target="_blank" rel="noopener noreferrer" className="jcx-lien">Boutique</a>
+        {onReco && (
+          <button type="button" className="jcx-reco" onClick={() => onReco(item)} title="Va bien avec : articles connexes et accessoires proposés par Shopify">✨ Va avec</button>
+        )}
         {ajouts > 0 && <span className="jcx-deja">✓ ×{ajouts}</span>}
         <button type="button" className="jcx-add" onClick={() => onAdd(item)}>+ Ajouter</button>
       </div>
