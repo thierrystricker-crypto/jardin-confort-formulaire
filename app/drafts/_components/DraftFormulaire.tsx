@@ -358,7 +358,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
   const [remarks, setRemarks]           = useState("");
   const [notesInternes, setNotesInternes] = useState("");
   const [ambianceImages, setAmbianceImages] = useState<{id: string; dataUrl: string; legende: string}[]>([]);
-  const [leadTime, setLeadTime]         = useState("25-30 jours");
+  const [leadTime, setLeadTime]         = useState("Dès disponible");
   const [validiteDuree, setValiditeDuree] = useState("30 jours");
   const [accesLivraison, setAccesLivraison] = useState("");
   // Planche couleurs et matières (12.10.2026) — décochée par défaut.
@@ -1275,7 +1275,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
     setLivrTel(""); setLivrRue(""); setLivrRue2(""); setLivrNumero(""); setLivrNpa(""); setLivrVille("");
     setLines([]); setDiscount("0");
     setDiscountPercent("0"); setRemarks(""); setNotesInternes(""); setAmbianceImages([]);
-    setLeadTime("25-30 jours"); setValiditeDuree("30 jours"); setAccesLivraison(""); setRoundingStr("");
+    setLeadTime("Dès disponible"); setValiditeDuree("30 jours"); setAccesLivraison(""); setRoundingStr("");
     setEnabledServices({ ...initialEnabledServices }); setServicePrices({ ...initialServicePrices });
     setUndoSnapshot(null); setShowResetConfirm(false);
     // Mode brouillon : on quitte aussi l'édition courante et on retourne à /drafts/nouveau
