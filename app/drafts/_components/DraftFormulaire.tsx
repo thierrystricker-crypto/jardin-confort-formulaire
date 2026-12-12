@@ -3033,6 +3033,16 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                       )}
 
                       <td className="screenOnly">
+                        {/* « Va bien avec » sur sa propre rangée, AU-DESSUS : une 4e icône
+                            sur la rangée poussait la corbeille hors de l'écran. */}
+                        {line.type === "product" && line.shopifyVariantId && (
+                          <div className="jc-action-btns jc-action-btns-reco">
+                            <button
+                              className="jc-reco-btn" title="✨ Va bien avec : articles connexes et accessoires proposés par Shopify"
+                              onClick={() => setVaBienAvec({ variantId: line.shopifyVariantId, titre: line.title })}
+                            >✨</button>
+                          </div>
+                        )}
                         <div className="jc-action-btns">
                           <button
                             className="jc-dup-btn" title="Dupliquer à l'identique"
@@ -3075,12 +3085,6 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
                                 highlightAdded(newId);
                               }}
                             >📋</button>
-                          )}
-                          {line.type === "product" && line.shopifyVariantId && (
-                            <button
-                              className="jc-reco-btn" title="✨ Va bien avec : articles connexes et accessoires proposés par Shopify"
-                              onClick={() => setVaBienAvec({ variantId: line.shopifyVariantId, titre: line.title })}
-                            >✨</button>
                           )}
                           <button className="jc-trash-btn" onClick={() => removeLine(line.id)}>🗑</button>
                         </div>
@@ -3590,7 +3594,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
         error={shopifyError}
         onAdd={addShopifyItem}
         flashId={flashProductId}
-        onReco={(item) => setVaBienAvec({ productId: item.productId, variantId: item.id, titre: item.variant })}
+        onReco={(item, titre) => setVaBienAvec({ productId: item.productId, variantId: item.id, titre: titre ?? item.variant })}
       />
 
       {/* « ✨ Va bien avec » — par-dessus le formulaire ou la vue etendue. L'ajout
@@ -4657,6 +4661,7 @@ export default function DraftFormulaire({ initialSlug, revisionMode = false, com
           transition: all 0.15s;
         }
         .jc-reco-btn:hover { background: rgba(234,179,8,0.24); }
+        .jc-action-btns-reco { margin-bottom: 6px; }
         .jc-shopify-reco-link {
           background: transparent; border: none; padding: 0; margin-top: 2px;
           font-size: 11px; font-weight: 600; color: #d9a514;
