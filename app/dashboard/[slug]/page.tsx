@@ -761,7 +761,6 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
     if(!offre) return ""
     const nomComplet=[offre.client_prenom, offre.client_nom].filter(Boolean).join(" ")
     const pdfUrl=`${APP_URL}/print/offre/${offre.slug}`
-    const validationUrl=`${APP_URL}/offre/${offre.slug}`
     const total=new Intl.NumberFormat("fr-CH",{minimumFractionDigits:2,maximumFractionDigits:2}).format(offre.total_ttc||0)
     return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#F3F5F6;font-family:Verdana,Arial,Helvetica,sans-serif;">
 <table border="0" width="100%" cellspacing="0" cellpadding="0" bgcolor="#F3F5F6"><tbody><tr><td align="center" style="padding:28px 16px;">
@@ -776,7 +775,7 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
     Je me permets de reprendre contact avec vous suite à nos différents échanges et à notre offre concernant l&rsquo;acquisition de mobilier d&rsquo;extérieur.
   </div>
   <div style="margin-top:14px;font-size:14px;color:#0a1551;line-height:1.7;">
-    Est-ce que vous avez eu l&rsquo;occasion de consulter notre offre ? Vous trouverez ci-dessous les liens pour la consulter et la valider en ligne.
+    Est-ce que vous avez eu l&rsquo;occasion de consulter notre offre ? Vous trouverez ci-dessous le lien pour la consulter. Si elle vous convient, vous pourrez la valider en ligne directement depuis l&rsquo;offre.
   </div>
   <div style="margin-top:18px;font-size:14px;color:#0a1551;line-height:1.7;">
     Avec mes meilleures salutations,<br>
@@ -796,23 +795,12 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
   CHF ${total} &middot; ${offre.payment_mode||""}
 </td></tr>
 
-<tr><td style="padding:0 28px 12px 28px;" align="center">
+<tr><td style="padding:0 28px 22px 28px;" align="center">
   <table border="0" cellspacing="0" cellpadding="0"><tbody><tr>
     <td style="border-radius:26px;" align="center" bgcolor="#2B8AD1">
       <a style="display:inline-block;padding:14px 24px;font-family:Verdana,Arial,sans-serif;font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:26px;"
         href="${pdfUrl}" target="_blank">
-        🖨 Voir / Imprimer le PDF
-      </a>
-    </td>
-  </tr></tbody></table>
-</td></tr>
-
-<tr><td style="padding:0 28px 22px 28px;" align="center">
-  <table border="0" cellspacing="0" cellpadding="0"><tbody><tr>
-    <td style="border-radius:26px;border:1px solid #D1D5DB;" align="center" bgcolor="#FFFFFF">
-      <a style="display:inline-block;padding:14px 24px;font-family:Verdana,Arial,sans-serif;font-size:15px;font-weight:bold;color:#2a2b2a;text-decoration:none;border-radius:26px;"
-        href="${validationUrl}" target="_blank">
-        ✅ Valider votre ${offre.type_document.toLowerCase()} en ligne
+        👁 Consulter votre ${offre.type_document.toLowerCase()}
       </a>
     </td>
   </tr></tbody></table>
@@ -826,7 +814,7 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
       ["Date", offre.date_document ? new Date(offre.date_document).toLocaleDateString("fr-CH",{day:"2-digit",month:"2-digit",year:"numeric"}) : "—"],
       ["Montant total", `CHF ${total}`],
       ["Mode de paiement", offre.payment_mode||"—"],
-      ["Lien validation", `<a style="color:#4573e3;text-decoration:underline;" href="${validationUrl}">${validationUrl}</a>`],
+      ["Consulter et valider l'offre", `<a style="color:#4573e3;text-decoration:underline;" href="${pdfUrl}">${pdfUrl}</a>`],
     ].map(([k,v])=>`
     <tr>
       <td style="padding:10px 0;border-top:1px solid #ecedf2;font-size:13px;color:#6f76a7;width:38%;">${k}</td>
@@ -851,7 +839,6 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
     if(!offre) return ""
     const nomComplet=[offre.client_prenom, offre.client_nom].filter(Boolean).join(" ")
     const pdfUrl=`${APP_URL}/print/offre/${offre.slug}`
-    const validationUrl=`${APP_URL}/offre/${offre.slug}`
     const total=new Intl.NumberFormat("fr-CH",{minimumFractionDigits:2,maximumFractionDigits:2}).format(offre.total_ttc||0)
     return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#F3F5F6;font-family:Verdana,Arial,Helvetica,sans-serif;">
 <table border="0" width="100%" cellspacing="0" cellpadding="0" bgcolor="#F3F5F6"><tbody><tr><td align="center" style="padding:28px 16px;">
@@ -866,7 +853,7 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
     Suite à votre aimable demande, j'ai le plaisir de vous présenter notre offre pour les articles souhaités.
   </div>
   <div style="margin-top:14px;font-size:14px;color:#0a1551;line-height:1.7;">
-    Vous pouvez consulter le détail de votre offre en cliquant sur le bouton ci-dessous. Si cette proposition vous convient, vous pouvez la valider directement en ligne — c'est rapide et sécurisé.
+    Vous pouvez consulter le détail de votre offre en cliquant sur le bouton ci-dessous. Si cette proposition vous convient, vous pourrez ensuite la valider en ligne directement depuis l'offre — c'est rapide et sécurisé.
   </div>
   <div style="margin-top:14px;font-size:14px;color:#0a1551;line-height:1.7;">
     Je reste bien entendu à votre disposition pour toute question ou ajustement.
@@ -889,21 +876,10 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
   CHF ${total} &middot; ${offre.payment_mode||""}
 </td></tr>
 
-<tr><td style="padding:0 28px 12px 28px;" align="center">
+<tr><td style="padding:0 28px 22px 28px;" align="center">
   <table border="0" cellspacing="0" cellpadding="0"><tbody><tr>
     <td style="border-radius:26px;" align="center" bgcolor="#2B8AD1">
       <a style="display:inline-block;padding:14px 24px;font-family:Verdana,Arial,sans-serif;font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:26px;"
-        href="${validationUrl}" target="_blank">
-        ✅ Valider votre ${offre.type_document.toLowerCase()} en ligne
-      </a>
-    </td>
-  </tr></tbody></table>
-</td></tr>
-
-<tr><td style="padding:0 28px 22px 28px;" align="center">
-  <table border="0" cellspacing="0" cellpadding="0"><tbody><tr>
-    <td style="border-radius:26px;border:1px solid #D1D5DB;" align="center" bgcolor="#FFFFFF">
-      <a style="display:inline-block;padding:14px 24px;font-family:Verdana,Arial,sans-serif;font-size:15px;font-weight:bold;color:#2a2b2a;text-decoration:none;border-radius:26px;"
         href="${pdfUrl}" target="_blank">
         👁 Consulter votre ${offre.type_document.toLowerCase()}
       </a>
@@ -919,7 +895,7 @@ export default function DashboardDetailPage({ params }: { params: Promise<{ slug
       ["Date", offre.date_document ? new Date(offre.date_document).toLocaleDateString("fr-CH",{day:"2-digit",month:"2-digit",year:"numeric"}) : "—"],
       ["Montant total", `CHF ${total}`],
       ["Mode de paiement", offre.payment_mode||"—"],
-      ["Lien validation", `<a style="color:#4573e3;text-decoration:underline;" href="${validationUrl}">${validationUrl}</a>`],
+      ["Consulter et valider l'offre", `<a style="color:#4573e3;text-decoration:underline;" href="${pdfUrl}">${pdfUrl}</a>`],
     ].map(([k,v])=>`
     <tr>
       <td style="padding:10px 0;border-top:1px solid #ecedf2;font-size:13px;color:#6f76a7;width:38%;">${k}</td>
