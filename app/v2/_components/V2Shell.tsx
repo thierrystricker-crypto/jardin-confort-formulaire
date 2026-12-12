@@ -52,6 +52,7 @@ const MENU: Groupe[] = [
     titre: "Outils",
     entrees: [
       { href: "/v2/jardi", label: "Jardi", icon: "💬" },
+      { href: "https://prix.jardin-confort.ch", label: "Listes de prix PDF", icon: "📑", externe: true },
       { href: "/planner", label: "Planner 3D", icon: "🪑", externe: true },
       { href: "/v2/modeles-3d", label: "Index 3D", icon: "🧊" },
       { href: "/v2/echantillons", label: "Échantillons", icon: "🎨" },
