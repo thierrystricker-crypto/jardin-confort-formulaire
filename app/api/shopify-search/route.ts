@@ -142,12 +142,10 @@ function normalize(text: string) {
     .trim();
 }
 
-async function runStorefrontSearch(query: string): Promise<ShopifyProduct[]> {
-  const graphqlQuery = `
-    query SearchProducts($query: String!) {
-      search(first: 20, types: PRODUCT, query: $query) {
-        nodes {
-          ... on Product {
+// Champs d'une fiche produit Storefront — partagés par la recherche texte et
+// par le chargement d'UNE fiche (?produit=, 12.12.2026) : les deux rendent
+// exactement les mêmes objets.
+const CHAMPS_PRODUIT_STOREFRONT = `
             id
             title
             handle
@@ -181,6 +179,15 @@ async function runStorefrontSearch(query: string): Promise<ShopifyProduct[]> {
                 }
               }
             }
+`;
+
+async function runStorefrontSearch(query: string): Promise<ShopifyProduct[]> {
+  const graphqlQuery = `
+    query SearchProducts($query: String!) {
+      search(first: 20, types: PRODUCT, query: $query) {
+        nodes {
+          ... on Product {
+${CHAMPS_PRODUIT_STOREFRONT}
           }
         }
       }
@@ -340,6 +347,31 @@ function getDelaiFromMetachamp(valeur: string | null | undefined): string | null
   if (bas < 1 || bas > 52) return null;
   if (haut !== null && (haut < bas || haut > 52)) return null;
   return haut !== null ? `${bas}–${haut} semaines` : `${bas} semaines`;
+}
+
+// « Va bien avec » du formulaire (12.12.2026) : UNE fiche produit par son id,
+// dans la même forme que les résultats de recherche. null si la fiche n'est
+// pas publiée sur le webshop (Storefront ne rend que les fiches publiées).
+async function chargerProduitStorefront(productId: string): Promise<ShopifyProduct | null> {
+  const graphqlQuery = `
+    query PickerProduit($id: ID!) {
+      product(id: $id) {
+${CHAMPS_PRODUIT_STOREFRONT}
+      }
+    }
+  `;
+  const response = await fetch(`https://${SHOP}/api/2026-04/graphql.json`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN as string,
+    },
+    body: JSON.stringify({ query: graphqlQuery, variables: { id: productId } }),
+    cache: 'no-store',
+  });
+  const json = (await response.json()) as { data?: { product?: ShopifyProduct | null }; errors?: unknown };
+  if (!response.ok || json.errors) throw new Error('Erreur Shopify Storefront');
+  return json.data?.product ?? null;
 }
 
 function buildStorefrontItems(products: ShopifyProduct[], words: string[]): ResultItem[] {
@@ -716,8 +748,15 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ items: await rechercheExacte(codeExact), exact: true });
     }
 
-    const rawQuery = request.nextUrl.searchParams.get('q')?.trim() || '';
-    if (!rawQuery) return NextResponse.json({ items: [] });
+    // « Va bien avec » du formulaire (12.12.2026) : ?produit=gid → TOUTES les
+    // variantes d'une fiche, par le même circuit que la recherche texte (stock,
+    // politique, délai, vente par multiple). Sans mots, aucun filtre de variante.
+    const produitSeul = request.nextUrl.searchParams.get('produit')?.trim() || '';
+    if (produitSeul && !/^gid:\/\/shopify\/Product\/\d+$/.test(produitSeul))
+      return NextResponse.json({ error: 'produit invalide' }, { status: 400 });
+
+    const rawQuery = produitSeul ? '' : request.nextUrl.searchParams.get('q')?.trim() || '';
+    if (!rawQuery && !produitSeul) return NextResponse.json({ items: [] });
 
     const normalizedQuery = normalize(rawQuery);
     const words = normalizedQuery.split(/\s+/).filter(Boolean);
@@ -729,6 +768,10 @@ export async function GET(request: NextRequest) {
         const products = await runStorefrontSearch(q);
         for (const product of products) allProductsMap.set(product.handle, product);
       } catch { /* ignore */ }
+    }
+    if (produitSeul) {
+      const produit = await chargerProduitStorefront(produitSeul);
+      if (produit) allProductsMap.set(produit.handle, produit);
     }
 
     const { products, idsSansImage } = await completerVariantesTronquees(Array.from(allProductsMap.values()));
