@@ -519,25 +519,38 @@ export async function POST(req: NextRequest) {
     const traitement: {
       tente: boolean;
       confirme: string | null;
+      confirme_erreur: string | null;
       page_ms: number | null;
       etat: string | null;
       erreur: string | null;
-    } = { tente: false, confirme: null, page_ms: null, etat: null, erreur: null };
+    } = { tente: false, confirme: null, confirme_erreur: null, page_ms: null, etat: null, erreur: null };
 
     if (mode === "qr") {
       traitement.tente = true;
+      // 1. CONFIRMER — OPTIONNEL, et volontairement isolé dans son propre try.
+      //    Wallee répond 409 « The request conflicts with another request »
+      //    quand le numéro de version passé est déjà périmé (constaté le
+      //    13.12.2026 sur la 642534296, à la milliseconde où la transaction
+      //    naît). Ce n'est pas bloquant : en usage normal le client ouvre la
+      //    page de paiement d'une transaction PENDING et tout se passe bien.
+      //    On tente donc la confirmation — elle fait gagner un aller-retour
+      //    quand elle passe — et on continue quoi qu'il arrive.
       try {
-        // 1. CONFIRMER. Une transaction naît en PENDING ; la confirmation ne
-        //    demande que le numéro de version.
-        const version = enNombre((tx as { version?: number }).version);
-        if (!version) throw new Error("version absente de la transaction créée");
+        const relueAvant = await w.service.getPaymentTransactionsId({ id: txId, space: w.spaceId });
+        const version = enNombre((relueAvant as { version?: number }).version);
+        if (!version) throw new Error("version absente de la transaction relue");
         const confirmee = await w.service.postPaymentTransactionsIdConfirm({
           id: txId,
           space: w.spaceId,
           transactionPending: { version },
         });
         traitement.confirme = String(confirmee?.state ?? "").toUpperCase() || null;
+      } catch (err) {
+        traitement.confirme_erreur = await detailErreurWallee(err);
+        console.warn(`wallee confirm ${txId} (non bloquant):`, traitement.confirme_erreur);
+      }
 
+      try {
         // 2. CHARGER la page de paiement côté serveur. C'est ce GET qui sélectionne
         //    l'unique moyen autorisé (METHODES_QR) et fait émettre la facture.
         //    Le corps ne nous intéresse pas ; on le jette.
