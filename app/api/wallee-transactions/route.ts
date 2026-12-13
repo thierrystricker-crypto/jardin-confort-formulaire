@@ -499,26 +499,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ─── Mode QR : traiter sans interaction pour que la facture existe ───
-    // 13.12.2026 — mesuré : créer la transaction ne suffit PAS. Elle reste en
-    // PENDING indéfiniment (vérifié à 2 min puis à 20 min chez Wallee), et la
-    // QR-facture n'existe qu'à partir de AUTHORIZED. C'était la visite de la
-    // page de paiement qui, jusqu'ici, sélectionnait le moyen et déclenchait le
-    // connecteur. `processWithoutInteraction` fait la même chose côté serveur —
-    // c'est possible ici parce que le mode QR n'autorise qu'UN seul moyen de
-    // paiement (METHODES_QR), condition de cette méthode.
+    // ─── Mode QR : faire émettre la QR-facture sans attendre le client ───
+    // 13.12.2026 — mesuré pas à pas sur CMD-81041 :
+    //  • créer la transaction ne suffit pas : elle reste PENDING indéfiniment,
+    //    et la QR-facture n'existe qu'à partir de AUTHORIZED.
+    //  • postPaymentTransactionsIdProcessWithoutInteraction répond 422 :
+    //    « There is not suitable strategy to carry out the transaction. »
+    //    Une QR-facture n'est pas « exécutée », elle est émise. Voie fermée.
+    //  • ce qui déclenche l'émission, c'est le CHARGEMENT de la page de
+    //    paiement. Un simple GET HTTP suffit — ni navigateur ni JavaScript
+    //    (vérifié sur la 642533602 : CONFIRMED → facture ouverte en 2,5 s).
+    // Donc : confirmer, puis charger la page nous-mêmes, puis relire l'état.
     //
-    // Volontairement NON bloquant : si l'appel échoue, la transaction reste
+    // Volontairement NON bloquant : si une étape échoue, la transaction reste
     // utilisable par la page de paiement comme avant. On ne casse pas ce qui
     // marche pour une facture qui arrivera deux secondes plus tard.
-    const traitement: { tente: boolean; confirme: string | null; etat: string | null; erreur: string | null } = { tente: false, confirme: null, etat: null, erreur: null };
+    const paymentPageUrl = await urlPage(w.service, w.spaceId, txId);
+
+    const traitement: {
+      tente: boolean;
+      confirme: string | null;
+      page_ms: number | null;
+      etat: string | null;
+      erreur: string | null;
+    } = { tente: false, confirme: null, page_ms: null, etat: null, erreur: null };
+
     if (mode === "qr") {
       traitement.tente = true;
       try {
-        // 1. CONFIRMER. Une transaction naît en PENDING, et
-        //    process-without-interaction répond alors 422 Unprocessable Entity
-        //    (constaté le 13.12.2026 sur la 642533358). La confirmation la fait
-        //    passer en CONFIRMED ; elle ne demande que le numéro de version.
+        // 1. CONFIRMER. Une transaction naît en PENDING ; la confirmation ne
+        //    demande que le numéro de version.
         const version = enNombre((tx as { version?: number }).version);
         if (!version) throw new Error("version absente de la transaction créée");
         const confirmee = await w.service.postPaymentTransactionsIdConfirm({
@@ -528,23 +538,38 @@ export async function POST(req: NextRequest) {
         });
         traitement.confirme = String(confirmee?.state ?? "").toUpperCase() || null;
 
-        // 2. TRAITER sans interaction : c'est ce qui génère la QR-facture.
-        const traitee = await w.service.postPaymentTransactionsIdProcessWithoutInteraction({ id: txId, space: w.spaceId });
-        const etatApres = String(traitee?.state ?? "").toUpperCase() || null;
+        // 2. CHARGER la page de paiement côté serveur. C'est ce GET qui sélectionne
+        //    l'unique moyen autorisé (METHODES_QR) et fait émettre la facture.
+        //    Le corps ne nous intéresse pas ; on le jette.
+        if (!paymentPageUrl) throw new Error("URL de page de paiement indisponible");
+        const t0 = Date.now();
+        const ctrl = new AbortController();
+        const minuteur = setTimeout(() => ctrl.abort(), 12000);
+        try {
+          const rep = await fetch(paymentPageUrl, { redirect: "follow", signal: ctrl.signal });
+          await rep.arrayBuffer();
+          traitement.page_ms = Date.now() - t0;
+          if (!rep.ok) throw new Error(`page de paiement ${rep.status} ${rep.statusText}`);
+        } finally {
+          clearTimeout(minuteur);
+        }
+
+        // 3. RELIRE l'état réel chez Wallee et le refléter en base.
+        const relue = await w.service.getPaymentTransactionsId({ id: txId, space: w.spaceId });
+        const etatApres = String(relue?.state ?? "").toUpperCase() || null;
         traitement.etat = etatApres;
         if (etatApres && etatApres !== etat) {
           await supabaseAdmin
             .from("transactions_wallee")
-            .update({ state: etatApres, state_checked_at: new Date().toISOString(), raw: extraitTx(traitee) })
+            .update({ state: etatApres, state_checked_at: new Date().toISOString(), raw: extraitTx(relue) })
             .eq("wallee_transaction_id", txId);
         }
       } catch (err) {
         traitement.erreur = await detailErreurWallee(err);
-        console.error(`wallee confirm/process ${txId}:`, traitement.erreur);
+        console.error(`wallee confirm/page ${txId}:`, traitement.erreur);
       }
     }
 
-    const paymentPageUrl = await urlPage(w.service, w.spaceId, txId);
 
     return NextResponse.json({
       success: true,
