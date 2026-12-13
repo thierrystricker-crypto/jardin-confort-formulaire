@@ -255,6 +255,21 @@ function dernieresParCle(lignes: LigneTx[]): LigneTx[] {
   return out;
 }
 
+// Les erreurs du SDK Wallee sont des ResponseError : le message est toujours
+// « Response returned an error code » et le corps reste dans un flux non lu.
+// Sans ça, un 422 ne dit rien (constaté le 13.12.2026).
+async function detailErreurWallee(err: unknown): Promise<string> {
+  const base = String((err as Error)?.message || err);
+  const resp = (err as { response?: Response })?.response;
+  if (!resp || typeof resp.text !== "function") return base;
+  try {
+    const corps = (await resp.text()).slice(0, 400);
+    return `${resp.status} ${resp.statusText} — ${corps}`;
+  } catch {
+    return base;
+  }
+}
+
 // URL de page de paiement : régénérée à chaque demande, jamais persistée.
 async function urlPage(service: TransactionsService, spaceId: number, id: number): Promise<string | null> {
   try {
@@ -496,10 +511,24 @@ export async function POST(req: NextRequest) {
     // Volontairement NON bloquant : si l'appel échoue, la transaction reste
     // utilisable par la page de paiement comme avant. On ne casse pas ce qui
     // marche pour une facture qui arrivera deux secondes plus tard.
-    let traitement: { tente: boolean; etat: string | null; erreur: string | null } = { tente: false, etat: null, erreur: null };
+    const traitement: { tente: boolean; confirme: string | null; etat: string | null; erreur: string | null } = { tente: false, confirme: null, etat: null, erreur: null };
     if (mode === "qr") {
       traitement.tente = true;
       try {
+        // 1. CONFIRMER. Une transaction naît en PENDING, et
+        //    process-without-interaction répond alors 422 Unprocessable Entity
+        //    (constaté le 13.12.2026 sur la 642533358). La confirmation la fait
+        //    passer en CONFIRMED ; elle ne demande que le numéro de version.
+        const version = enNombre((tx as { version?: number }).version);
+        if (!version) throw new Error("version absente de la transaction créée");
+        const confirmee = await w.service.postPaymentTransactionsIdConfirm({
+          id: txId,
+          space: w.spaceId,
+          transactionPending: { version },
+        });
+        traitement.confirme = String(confirmee?.state ?? "").toUpperCase() || null;
+
+        // 2. TRAITER sans interaction : c'est ce qui génère la QR-facture.
         const traitee = await w.service.postPaymentTransactionsIdProcessWithoutInteraction({ id: txId, space: w.spaceId });
         const etatApres = String(traitee?.state ?? "").toUpperCase() || null;
         traitement.etat = etatApres;
@@ -510,8 +539,8 @@ export async function POST(req: NextRequest) {
             .eq("wallee_transaction_id", txId);
         }
       } catch (err) {
-        traitement.erreur = String((err as Error)?.message || err);
-        console.error(`wallee processWithoutInteraction ${txId}:`, err);
+        traitement.erreur = await detailErreurWallee(err);
+        console.error(`wallee confirm/process ${txId}:`, traitement.erreur);
       }
     }
 
