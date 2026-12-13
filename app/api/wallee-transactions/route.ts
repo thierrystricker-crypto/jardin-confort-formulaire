@@ -484,12 +484,44 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // ─── Mode QR : traiter sans interaction pour que la facture existe ───
+    // 13.12.2026 — mesuré : créer la transaction ne suffit PAS. Elle reste en
+    // PENDING indéfiniment (vérifié à 2 min puis à 20 min chez Wallee), et la
+    // QR-facture n'existe qu'à partir de AUTHORIZED. C'était la visite de la
+    // page de paiement qui, jusqu'ici, sélectionnait le moyen et déclenchait le
+    // connecteur. `processWithoutInteraction` fait la même chose côté serveur —
+    // c'est possible ici parce que le mode QR n'autorise qu'UN seul moyen de
+    // paiement (METHODES_QR), condition de cette méthode.
+    //
+    // Volontairement NON bloquant : si l'appel échoue, la transaction reste
+    // utilisable par la page de paiement comme avant. On ne casse pas ce qui
+    // marche pour une facture qui arrivera deux secondes plus tard.
+    let traitement: { tente: boolean; etat: string | null; erreur: string | null } = { tente: false, etat: null, erreur: null };
+    if (mode === "qr") {
+      traitement.tente = true;
+      try {
+        const traitee = await w.service.postPaymentTransactionsIdProcessWithoutInteraction({ id: txId, space: w.spaceId });
+        const etatApres = String(traitee?.state ?? "").toUpperCase() || null;
+        traitement.etat = etatApres;
+        if (etatApres && etatApres !== etat) {
+          await supabaseAdmin
+            .from("transactions_wallee")
+            .update({ state: etatApres, state_checked_at: new Date().toISOString(), raw: extraitTx(traitee) })
+            .eq("wallee_transaction_id", txId);
+        }
+      } catch (err) {
+        traitement.erreur = String((err as Error)?.message || err);
+        console.error(`wallee processWithoutInteraction ${txId}:`, err);
+      }
+    }
+
     const paymentPageUrl = await urlPage(w.service, w.spaceId, txId);
 
     return NextResponse.json({
       success: true,
-      transaction: { ...(ligne as LigneTx), payment_page_url: paymentPageUrl },
+      transaction: { ...(ligne as LigneTx), state: traitement.etat ?? (ligne as LigneTx).state, payment_page_url: paymentPageUrl },
       payment_page_url: paymentPageUrl,
+      traitement,
       montant,
       isAcompte,
       mode,
