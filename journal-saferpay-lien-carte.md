@@ -283,3 +283,181 @@ Deux décisions à prendre avant d'écrire la quittance :
 - **Vérifier la facturation TWINT chez Wallee** : TWINT étant passé chez Saferpay, un éventuel fixe mensuel côté Wallee n'a plus lieu d'être.
 - **Nom affiché sur la page de paiement** : « Jardin Confort SA » sans trait d'union sur le compte de test. Vérifier l'orthographe en production.
 - **QR Wallee** : demander à Wallee quel QR-IBAN est rattaché à leur contrat de réconciliation, et ce qu'il faut pour en brancher un dédié.
+
+---
+
+## 13–14.12.2026 — Émission automatique de la QR-facture, et ce que la journée a révélé
+
+### La question de départ
+
+« Comment fournir automatiquement un PDF de paiement au client dans les secondes
+suivant la transformation de l'offre en commande ? »
+
+### Ce qui marche, mesuré en production
+
+Un seul POST sur `/api/wallee-transactions`, **10,5 s** de bout en bout :
+
+1. création de la transaction Wallee ;
+2. `confirm` (PENDING → CONFIRMED) ;
+3. **GET serveur de la page de paiement** — 2,9 s, c'est l'étape qui fait émettre la facture ;
+4. relecture de l'état réel chez Wallee et report en base.
+
+Puis `/api/offres/[slug]/wallee-facture` sert le PDF : HTTP 200, `application/pdf`,
+322 ko. Vérifié sur CMD-81041 (transaction 642534442).
+
+### Les voies fermées, et pourquoi
+
+- **Créer la transaction ne suffit pas.** Elle reste `PENDING` indéfiniment
+  (vérifié à 2 min puis à 20 min). La QR-facture n'existe qu'à partir de `AUTHORIZED`.
+- **`processWithoutInteraction` répond 422** : « There is not suitable strategy to
+  carry out the transaction. The space may require further configurations. »
+  Une QR-facture n'est pas *exécutée*, elle est *émise*. Voie définitivement fermée.
+- **Ce qui déclenche l'émission, c'est le CHARGEMENT de la page de paiement.**
+  Un simple GET HTTP suffit — ni navigateur, ni JavaScript. Vérifié d'abord à la
+  main sur la 642533602 (CONFIRMED → facture ouverte en 2,5 s), puis côté serveur.
+- **`confirm` peut répondre 409** « The request conflicts with another request »
+  quand le numéro de version passé est déjà périmé. L'étape est donc **optionnelle
+  et non bloquante** : en usage normal, le client ouvre bien la page d'une
+  transaction `PENDING`.
+
+### Unicité — migration 036
+
+Le 13.12, un seul clic a créé **deux** transactions à 122 ms d'écart. Le garde-fou
+applicatif lit, puis appelle Wallee (~1,5 s), puis insère : deux requêtes
+concurrentes passent toutes les deux la lecture.
+
+Deux QR-factures pour une commande = deux références QRR pour un seul montant dû.
+La réconciliation devient fausse sans prévenir.
+
+```sql
+create unique index if not exists transactions_wallee_vivante_uniq
+  on public.transactions_wallee (commande_slug, mode, tranche)
+  where state not in ('FAILED', 'VOIDED', 'DECLINE');
+```
+
+La route encaisse la perte de course : sur `23505`, elle rend la transaction
+gagnante avec `course_perdue: true`. La perdante reste orpheline chez Wallee en
+`PENDING` — comme c'est le chargement de sa page qui émettrait la facture et que
+personne ne la chargera, elle n'émet rien et expire seule.
+
+Drapeau **`idempotent`** ajouté au POST : à `true`, une transaction déjà vivante
+répond 200 au lieu de 409, pour que pg_net ne rejoue pas en boucle. Le dashboard
+garde son 409 — un doublon demandé à la main mérite un avertissement à l'écran.
+
+Vérifié en preview : 409 sans drapeau, 200 avec, et `course_perdue` sur création
+concurrente.
+
+### Déclencheur retenu : webhook Supabase
+
+La conversion est un **INSERT dans `offres`** avec `type_document = "Commande"`
+(`valider/route.ts` ligne 233). Pas d'UPDATE à intercepter. Un Database Webhook
+sur `INSERT ON public.offres` suffit, et `valider/route.ts` reste sanctuarisé.
+
+Route à écrire : `/api/hooks/qr-facture`, publique dans `proxy.ts`, gardée par un
+secret partagé en en-tête (le webhook ne peut pas porter le cookie `jc_acces`).
+Filtrer sur `type_document` et exclure « Paiement à 30 jours ».
+
+Volumes 2026 : 283 paiements d'avance + 217 acomptes 50 % = **500 commandes**
+concernées, 28 « à 30 jours » à exclure. Coût Wallee ≈ 100 CHF/an.
+
+La course avec le mail est déjà réglée : le scénario Make attend quelques
+secondes et bascule sur un lien si le PDF n'est pas prêt.
+
+### Les quatre actions du bloc paiement — à coder
+
+`force` est supprimé : il contournait le garde-fou applicatif mais butait sur
+l'index, créant une transaction chez Wallee pour rien. À remplacer par quatre
+actions, chacune liée à une situation réelle :
+
+| Situation | Action |
+|---|---|
+| Rien de vivant | **Générer** |
+| Vivante sans facture (`PENDING`, `CONFIRMED`) | **Relancer l'émission** — rejoue confirm + GET sur la transaction existante. Pas de nouvelle QRR. |
+| Montant changé (révision) | **Remplacer** — `void` de l'ancienne, puis création au bon montant |
+| Facture émise, montant inchangé | **Rien** — elle ne se remplace pas, et le dire vaut mieux qu'un bouton qui fait semblant |
+
+Sur **Remplacer**, afficher un avertissement quand la facture était déjà envoyée :
+Wallee ne la dépublie pas, le client a le bulletin en main. C'est une action à
+mener auprès du client, pas dans le logiciel.
+
+### ⚠️ Découverte majeure : il y a DEUX QR, sans aucun rapport
+
+- **QR habituel** — `app/api/offres/[slug]/qr/route.ts` (sanctuarisé). Entièrement
+  maison : HTML → pdf.co → pdf4me → Supabase Storage. IBAN **BCV**, et surtout
+  `referenceType: "NON"` : **aucune référence structurée QRR**. Le numéro de
+  commande n'y est qu'une communication libre.
+- **QR Wallee** — QR-IBAN **PostFinance** `CH15 3000 0002 1000 1575 7`, référence QRR.
+
+**Conséquence : le canal courant ne peut pas être réconcilié automatiquement, et
+ne l'a jamais prétendu.** Sans QRR, aucun camt.054 ne rattachera jamais un
+virement à une commande. Les paiements BCV se rapprochent à la main dans
+l'e-banking. C'est cohérent, et rien de ce chantier ne le touche.
+
+Point positif au passage : la révision régénère déjà le QR maison au nouveau
+montant (`reviser/route.ts` ligne 234). Le canal éprouvé gère donc correctement
+le changement de montant ; c'est le canal Wallee qui ne le fait pas.
+
+### DÉCISION (14.12.2026)
+
+**Le QR par défaut reste le QR maison BCV tant que la voie Wallee n'est pas
+solide.** C'était le système prévu. La voie Wallee est un canal parallèle, à la
+demande, pas un remplacement.
+
+Question à poser à froid, plus tard : la réconciliation automatique n'est possible
+que sur le QR-IBAN PostFinance. Faire du QR Wallee le QR par défaut déplacerait
+les encaissements de la BCV vers PostFinance — décision bancaire et comptable,
+pas technique.
+
+### Angles morts du canal Wallee — à traiter dans la page « Paiements »
+
+L'écran **Réconciliation → Enregistrements** du space contient deux lignes :
+
+- 11.11.2026, 1,10 CHF, **Résolu** — notre test réussi.
+- 24.06.2025, 2,20 CHF, **Non résolu** — « aucune transaction avec un numéro de
+  référence correspondant n'a pu être trouvée ». **Dix-huit mois sans que personne
+  ne la voie, et sans la moindre alerte.**
+
+Cas du trop-payé (client qui règle 1000 au lieu de l'acompte de 500) : les deux
+issues sont mauvaises de la même façon.
+
+- Si Wallee ne résout pas → aucun webhook, rien n'arrive dans l'app, l'argent est
+  en banque et la commande paraît impayée.
+- Si Wallee résout → le webhook porte le montant de la *transaction*. On
+  enregistrerait **500** alors que 1000 sont arrivés. Une valeur fausse qui n'a pas
+  l'air de l'être.
+
+Comportement exact de Wallee sur écart de montant : **non vérifié**. À tester avec
+un vrai virement ou à demander à Wallee.
+
+### Le principe qui règle tous ces cas d'un coup
+
+Trop-payé, enregistrement non résolu, `paid_at` faux, montant périmé après
+révision : c'est **le même problème sous quatre costumes**. On traite la
+transaction Wallee comme si elle était le paiement, alors qu'elle n'est qu'une
+*attente* de paiement.
+
+**La banque dit ce qui a été reçu ; le QR dit seulement ce qui était demandé.**
+
+Le jour où les encaissements réels sont enregistrés — montant crédité, date de
+valeur, commande rattachée — et où la fiche affiche « attendu 500 · reçu 1000 »,
+le trop-payé cesse d'être un cas particulier à coder : c'est une différence qui se
+voit. L'encaissement non rattaché aussi. Le cash au comptoir y entre par la même
+porte, saisi à la main.
+
+C'est **la page « Paiements »**, déjà au backlog. Elle n'était pas une commodité
+d'affichage : c'est la clé de voûte. Deux chantiers à cadrer avec elle :
+
+1. **Alerte « Non résolu »** — cron qui lit les enregistrements de réconciliation
+   et notifie dès qu'une ligne non résolue apparaît. Le filet absent depuis 2025.
+2. **Montant réel** — reprendre montant et date de valeur de la réconciliation
+   plutôt que ceux de la transaction, et signaler l'écart. Rejoint la dette des
+   `paid_at` faux des deux côtés.
+
+### Remise en proportion
+
+Le canal QR n'a rien réconcilié entre juin 2025 et le 10.11.2026. Les 674 000 CHF
+d'acomptes 2026 sont tous arrivés autrement et ont été vérifiés à la main. **Rien
+de ce qui a été touché ne casse quelque chose qui marchait** : il n'y avait pas de
+détection automatique du tout. Les cas énumérés ci-dessus ne sont pas des
+problèmes courants aujourd'hui — ce sont ceux qui le deviendraient si le QR
+PostFinance prenait du volume.
