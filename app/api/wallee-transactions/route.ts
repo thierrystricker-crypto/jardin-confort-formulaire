@@ -379,9 +379,14 @@ export async function GET(req: NextRequest) {
 // ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json().catch(() => ({}))) as { slug?: string; mode?: string; tranche?: string; force?: boolean };
+    const body = (await req.json().catch(() => ({}))) as { slug?: string; mode?: string; tranche?: string; force?: boolean; idempotent?: boolean };
     const slug = (body.slug || "").trim();
     const force = body.force === true;
+    // Appel automatique (webhook) : une transaction déjà vivante n'est pas une
+    // erreur, c'est le résultat attendu. On répond 200 pour que pg_net ne
+    // rejoue pas indéfiniment. Le dashboard, lui, garde son 409 : là, un
+    // doublon demandé à la main mérite un avertissement à l'écran.
+    const idempotent = body.idempotent === true;
     if (!slug) return NextResponse.json({ error: "slug requis" }, { status: 400 });
     const mode = lireMode(body.mode);
     const tranche = lireTranche(body.tranche);
@@ -412,6 +417,9 @@ export async function POST(req: NextRequest) {
     const existantes = await lignesDuSlug(slug);
     const vivante = existantes.find((t) => t.mode === mode && t.tranche === tranche && !ETATS_ECHEC.has(t.state));
     if (vivante && !force) {
+      if (idempotent) {
+        return NextResponse.json({ success: true, deja: true, transaction: vivante, montant, isAcompte, mode, tranche });
+      }
       return NextResponse.json(
         { error: `Une transaction Wallee ${mode}/${tranche} existe déjà (${vivante.wallee_transaction_id}, état ${vivante.state})`, transaction: vivante },
         { status: 409 }
@@ -491,6 +499,32 @@ export async function POST(req: NextRequest) {
       .select(COLONNES_TX)
       .single();
     if (insertError) {
+      // 23505 = violation de transactions_wallee_vivante_uniq (migration 036) :
+      // une autre requête a gagné la course pendant notre appel à Wallee.
+      // On ne crée PAS de seconde QR-facture : on rend celle du gagnant.
+      // La transaction ${txId} reste orpheline chez Wallee, en PENDING. Elle
+      // n'émet aucune facture (c'est le chargement de sa page de paiement qui
+      // le ferait, et personne ne la chargera) et expire d'elle-même. On la
+      // journalise pour qu'elle reste retrouvable.
+      if ((insertError as { code?: string }).code === "23505") {
+        console.warn(`wallee: course perdue, transaction ${txId} orpheline (PENDING, sans facture) pour ${slug}/${mode}/${tranche}`);
+        const gagnante = (await lignesDuSlug(slug)).find(
+          (t) => t.mode === mode && t.tranche === tranche && !ETATS_ECHEC.has(t.state)
+        );
+        if (gagnante) {
+          return NextResponse.json({
+            success: true,
+            deja: true,
+            course_perdue: true,
+            orpheline: txId,
+            transaction: gagnante,
+            montant,
+            isAcompte,
+            mode,
+            tranche,
+          });
+        }
+      }
       // La transaction existe chez Wallee : on le dit, avec son id, pour qu'elle soit retrouvable.
       console.error("transactions_wallee insert error:", insertError);
       return NextResponse.json(
