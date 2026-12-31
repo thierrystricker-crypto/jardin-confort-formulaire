@@ -15,6 +15,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { shopifyAdminGraphQL } from "@/lib/shopify-stock";
+import { champImageVariante, urlImageVariante, type AvecImageVariante } from "@/lib/image-variante";
 import type { StockListShopifyInfo } from "@/lib/supabase-webshop";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
 const MAX_IDS = 300;   // = limite de la recherche
 const PAR_APPEL = 250; // plafond Shopify pour nodes(ids)
 
-type NodeVariant = {
+type NodeVariant = ({
   id: string;
   title: string | null;
   price: string | null;
@@ -33,7 +34,7 @@ type NodeVariant = {
     onlineStoreUrl: string | null;
     featuredMedia: { preview: { image: { url: string } | null } | null } | null;
   } | null;
-} | null;
+} & AvecImageVariante) | null;
 
 function gidVariante(id: string | number): string {
   const s = String(id).trim();
@@ -70,6 +71,7 @@ export async function POST(request: NextRequest) {
             price
             selectedOptions { name value }
             image { url(transform: { maxWidth: 160, maxHeight: 160 }) }
+            ${champImageVariante(160)}
             product {
               legacyResourceId
               onlineStoreUrl
@@ -101,7 +103,7 @@ export async function POST(request: NextRequest) {
           ? (node.selectedOptions || []).map((o) => (o.value || "").trim()).filter((v) => v && v !== "Default Title")
           : [],
         prixTTC: node.price !== null && node.price !== undefined && node.price !== "" ? Number(node.price) : null,
-        imageUrl: node.image?.url || produit?.featuredMedia?.preview?.image?.url || null,
+        imageUrl: urlImageVariante(node) || node.image?.url || produit?.featuredMedia?.preview?.image?.url || null,
         onlineStoreUrl: produit?.onlineStoreUrl ? `${produit.onlineStoreUrl}?variant=${vid}` : null,
         adminUrl: base && produit ? `${base}/products/${produit.legacyResourceId}/variants/${vid}` : null,
       };

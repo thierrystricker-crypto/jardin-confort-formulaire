@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resoudreLignes3d } from "@/lib/modeles-3d-lookup";
+import { champImageVariante, urlImageVariante, type AvecImageVariante } from "@/lib/image-variante";
 
 const SHOP = process.env.SHOPIFY_STORE_DOMAIN;
 const STOREFRONT_TOKEN = process.env.SHOPIFY_STOREFRONT_ACCESS_TOKEN;
@@ -40,7 +41,7 @@ type ShopifyProduct = {
                 amount: string;
                 currencyCode: string;
               } | null;
-    }>;
+    } & AvecImageVariante>;
   };
 };
 
@@ -169,6 +170,7 @@ const CHAMPS_PRODUIT_STOREFRONT = `
                   url
                   altText
                 }
+                ${champImageVariante()}
                 price {
                   amount
                   currencyCode
@@ -404,7 +406,7 @@ function buildStorefrontItems(products: ShopifyProduct[], words: string[]): Resu
           productUrl: product.onlineStoreUrl
             ? `${product.onlineStoreUrl}?variant=${variantNumericId}`
             : `https://${SHOP}/products/${product.handle}?variant=${variantNumericId}`,
-          variantImage: variant.image?.url || productImages[0]?.url || '',
+          variantImage: urlImageVariante(variant) || variant.image?.url || productImages[0]?.url || '',
           image1: productImages[1]?.url || '',
           image2: productImages[2]?.url || '',
           image3: productImages[3]?.url || '',
@@ -527,16 +529,18 @@ async function completerVariantesTronquees(
   const resultat = products.map((p) => {
     const variantes = completes.get(p.handle);
     if (!variantes) return p;
-    // On garde l'image propre aux 100 premières variantes quand le Storefront l'a donnée.
-    const imageParId = new Map((p.variants?.nodes ?? []).map((v) => [v.id, v.image ?? null]));
+    // On garde l'image propre aux 100 premières variantes quand le Storefront l'a donnée
+    // (métachamp image_variante compris).
+    const dejaLues = new Map((p.variants?.nodes ?? []).map((v) => [v.id, v]));
     return {
       ...p,
       variants: {
         ...p.variants,
         nodes: variantes.map((v) => {
-          const image = imageParId.get(v.id) ?? null;
+          const lue = dejaLues.get(v.id);
+          const image = lue?.image ?? null;
           if (!image) idsSansImage.add(v.id);
-          return { ...v, image };
+          return { ...v, image, imageVariante: lue?.imageVariante ?? null };
         }),
       },
     };
@@ -549,7 +553,7 @@ type AdminMediaVariantes = {
     nodes?: Array<{
       id?: string;
       media?: { nodes?: Array<{ preview?: { image?: { url: string } | null } | null }> };
-    } | null>;
+    } & AvecImageVariante | null>;
   };
   errors?: unknown;
 };
@@ -570,6 +574,7 @@ async function completerImagesVariantes(items: ResultItem[], idsSansImage: Set<s
           ... on ProductVariant {
             id
             media(first: 1) { nodes { preview { image { url } } } }
+            ${champImageVariante()}
           }
         }
       }
@@ -591,7 +596,7 @@ async function completerImagesVariantes(items: ResultItem[], idsSansImage: Set<s
     );
     const urlParId = new Map<string, string>();
     for (const node of reponses.flat()) {
-      const url = node?.media?.nodes?.[0]?.preview?.image?.url;
+      const url = urlImageVariante(node) || node?.media?.nodes?.[0]?.preview?.image?.url;
       if (node?.id && url) urlParId.set(node.id, url);
     }
     return items.map((i) => (urlParId.has(i.id) ? { ...i, variantImage: urlParId.get(i.id) as string } : i));
@@ -642,7 +647,7 @@ type AdminExactResponse = {
           tags: string[];
           featuredMedia?: { preview?: { image?: { url: string } | null } | null } | null;
         };
-      }>;
+      } & AvecImageVariante>;
     };
   };
   errors?: unknown;
@@ -669,6 +674,7 @@ async function rechercheExacte(code: string) {
           inventoryPolicy
           metafield(namespace: "fournisseur", key: "delai_semaines") { value }
           media(first: 1) { nodes { preview { image { url } } } }
+          ${champImageVariante()}
           inventoryItem {
             inventoryLevels(first: 20) {
               nodes { quantities(names: ["available"]) { name quantity } }
@@ -719,7 +725,7 @@ async function rechercheExacte(code: string) {
         productUrl: v.product.onlineStoreUrl
           ? `${v.product.onlineStoreUrl}?variant=${variantNumericId}`
           : `https://${SHOP}/products/${v.product.handle}?variant=${variantNumericId}`,
-        variantImage: v.media?.nodes?.[0]?.preview?.image?.url || imageProduit,
+        variantImage: urlImageVariante(v) || v.media?.nodes?.[0]?.preview?.image?.url || imageProduit,
         image1: '',
         image2: '',
         image3: '',

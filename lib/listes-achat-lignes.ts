@@ -11,10 +11,11 @@
 
 import { randomUUID } from "crypto";
 import { shopifyAdminGraphQL } from "@/lib/shopify-stock";
+import { champImageVariante, urlImageVariante, type AvecImageVariante } from "@/lib/image-variante";
 import type { QuoteLine } from "@/lib/jc-print-types";
 import type { LigneListe } from "@/lib/listes-achat";
 
-type NodeVariant = {
+type NodeVariant = ({
   id: string;
   sku: string | null;
   title: string | null;
@@ -28,7 +29,7 @@ type NodeVariant = {
     status: string;
     featuredMedia: { preview: { image: { url: string } | null } | null } | null;
   } | null;
-} | null;
+} & AvecImageVariante) | null;
 
 function gid(id: string): string {
   return id.startsWith("gid://") ? id : `gid://shopify/ProductVariant/${id}`;
@@ -44,6 +45,7 @@ export async function construireLignesBrouillon(lignes: LigneListe[]): Promise<{
           ... on ProductVariant {
             id sku title price compareAtPrice inventoryQuantity inventoryPolicy
             image { url(transform: { maxWidth: 400, maxHeight: 400 }) }
+            ${champImageVariante(400)}
             product { title status featuredMedia { preview { image { url(transform: { maxWidth: 400, maxHeight: 400 }) } } } }
           }
         }
@@ -67,7 +69,7 @@ export async function construireLignesBrouillon(lignes: LigneListe[]): Promise<{
       lines.push({
         id: randomUUID(),
         type: "product",
-        image: info.image?.url || info.product?.featuredMedia?.preview?.image?.url || x.image_url || "",
+        image: urlImageVariante(info) || info.image?.url || info.product?.featuredMedia?.preview?.image?.url || x.image_url || "",
         sku: info.sku || x.sku,
         title: titre,
         unitPrice: promo ? barre : prix,
