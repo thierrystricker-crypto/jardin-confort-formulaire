@@ -24,6 +24,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { shopifyAdminGraphQL } from "@/lib/shopify-stock";
+import { champImageVariante, urlImageVariante, type AvecImageVariante } from "@/lib/image-variante";
 import { normaliserLignes, nbArticles, type LigneListe } from "@/lib/listes-achat";
 
 export const dynamic = "force-dynamic";
@@ -72,7 +73,7 @@ function ipAutorisee(ip: string): boolean {
 }
 
 // ── Shopify ──
-type NodeVariant = {
+type NodeVariant = ({
   id: string;
   sku: string | null;
   title: string | null;
@@ -84,7 +85,7 @@ type NodeVariant = {
     status: "ACTIVE" | "DRAFT" | "ARCHIVED";
     featuredMedia: { preview: { image: { url: string } | null } | null } | null;
   } | null;
-} | null;
+} & AvecImageVariante) | null;
 
 function gid(id: string): string {
   return id.startsWith("gid://") ? id : `gid://shopify/ProductVariant/${id}`;
@@ -143,6 +144,7 @@ export async function POST(request: NextRequest) {
           ... on ProductVariant {
             id sku title
             image { url(transform: { maxWidth: 400, maxHeight: 400 }) }
+            ${champImageVariante(400)}
             product { id title vendor status featuredMedia { preview { image { url(transform: { maxWidth: 400, maxHeight: 400 }) } } } }
           }
         }
@@ -164,7 +166,7 @@ export async function POST(request: NextRequest) {
         product_id: n.product.id,
         statut_fiche: n.product.status,
         qty: demandes.get(n.id) || 1,
-        image_url: n.image?.url || n.product.featuredMedia?.preview?.image?.url || null,
+        image_url: urlImageVariante(n) || n.image?.url || n.product.featuredMedia?.preview?.image?.url || null,
         prix: null,
       });
     }
