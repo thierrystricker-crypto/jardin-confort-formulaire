@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { shopifyAdminGraphQL } from "@/lib/shopify-stock";
+import { champImageVariante, urlImageVariante, type AvecImageVariante } from "@/lib/image-variante";
 import { chfVersCts } from "@/lib/caisse";
 import { recommandationsProduit } from "@/lib/recommandations-produits";
 
@@ -30,7 +31,7 @@ type VarianteAdmin = {
   inventoryPolicy: "DENY" | "CONTINUE" | null;
   image: { url: string } | null;
   inventoryItem: { inventoryLevels: { nodes: { quantities: { quantity: number }[] }[] } | null } | null;
-};
+} & AvecImageVariante;
 
 type ProduitAdmin = {
   id: string;
@@ -87,6 +88,7 @@ export async function GET(request: NextRequest) {
               nodes {
                 id title sku barcode price compareAtPrice inventoryPolicy
                 image { url }
+                ${champImageVariante()}
                 inventoryItem { inventoryLevels(first: 5) { nodes { quantities(names: ["available"]) { quantity } } } }
               }
             }
@@ -126,7 +128,7 @@ export async function GET(request: NextRequest) {
         stock: v.inventoryItem
           ? (v.inventoryItem.inventoryLevels?.nodes ?? []).reduce((s, n) => s + (n.quantities[0]?.quantity ?? 0), 0)
           : null,
-        image: v.image?.url ?? imageProduit,
+        image: urlImageVariante(v) ?? v.image?.url ?? imageProduit,
       })),
     };
 
